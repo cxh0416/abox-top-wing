@@ -12,7 +12,7 @@
 static Ec800AtCore_t at;
 static BoardConfigStore_t config;
 static uint32_t tick;
-static uint8_t saved,connected,subscribed,save_ok=1;
+static uint8_t saved,connected,subscribed,ota_ca_ready,save_ok=1;
 static unsigned applied,commits,clears;
 static char current_id[33];
 uint32_t g_mqtt_app_last_hb_ok_tick;
@@ -29,7 +29,7 @@ const BoardConfigStore_t* BoardConfig_Get(void) { return &config; }
 uint8_t BoardConfig_SetMqtt(const char* id,const char* host,uint16_t port,const char* user,const char* password,uint8_t tls)
 { (void)host;(void)port;(void)user;(void)password;(void)tls;++commits;if(save_ok){saved=1;strcpy(config.vid,id);}return save_ok; }
 uint8_t EC_Power_IsOnDone(void) { return 1; }
-uint8_t OtaService_IsProvisioned(void) { return 0; }
+uint8_t OtaService_IsProvisioned(void) { return ota_ca_ready; }
 uint8_t OtaService_IsBusy(void) { return 0; }
 uint8_t MQTT_V4_StoreBusy(void) { return 0; }
 Ec800AtCore_t* MQTT_Core_AtCore(void) { return &at; }
@@ -56,7 +56,7 @@ uint8_t MQTT_Core_IsReady(void) { return subscribed; }
 static void boot(void)
 {
     ABoxEc800AtPort port={0};port.tick_ms=at_tick;port.write=at_write;
-    saved=connected=subscribed=0;tick=0;applied=commits=clears=0;g_mqtt_app_last_hb_ok_tick=0;
+    saved=connected=subscribed=ota_ca_ready=0;tick=0;applied=commits=clears=0;g_mqtt_app_last_hb_ok_tick=0;
     memset(&config,0,sizeof(config));strcpy(config.vid,"V000001");
     assert(ABoxEc800At_Init(&at,&port) && WingEnrollment_Init(&at));
 }
@@ -95,6 +95,18 @@ int main(int argc, char** argv)
     boot();approve();step();connected=subscribed=1;step();step();step();
     save_ok=0;g_mqtt_app_last_hb_ok_tick=++tick;step();step();step();
     assert(commits==1 && !saved && clears==1 && !connected);
+    boot();
+    ABoxEnrollmentService *s = WingEnrollment_TestService();
+    assert(!WingEnrollment_MqttCaReady());
+    assert(!strcmp(s->http.ca_file, "UFS:broker_isrg_x1.pem"));
+    saved = ota_ca_ready = 1U;
+    s->http.ca_verified = 1U; /* Model the closed, byte-for-byte UFS check. */
+    step();
+    assert(WingEnrollment_MqttCaReady() && !s->http.ca_verified);
+    assert(!strcmp(s->http.ca_file, "UFS:enrollment_ca_v1.pem"));
+    WingEnrollment_AfterModemReset();
+    assert(!WingEnrollment_MqttCaReady());
+    assert(!strcmp(s->http.ca_file, "UFS:broker_isrg_x1.pem"));
     puts("Enrollment: no default MQTT before approval, first trial proof, saved/readback boundary and rollback passed");
     return 0;
 }

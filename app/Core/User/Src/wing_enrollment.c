@@ -2,6 +2,7 @@
 #include <string.h>
 #include "abox_enrollment_service.h"
 #include "abox_enrollment_ca_pem.h"
+#include "abox_mqtt_public_ca.h"
 #ifdef ABOX_MCU_GD32F105
 #include "abox_target_identity.h"
 #else
@@ -32,13 +33,41 @@ static char body[512] __attribute__((section(".ota_work"), aligned(4)));
 static char response[1025] __attribute__((section(".ota_work"), aligned(4)));
 static char request_id[48], poll_token[64];
 static uint32_t proof_heartbeat;
+static const char enrollment_ca_file[] = "UFS:enrollment_ca_v1.pem";
+
+static uint8_t select_mqtt_ca(void)
+{
+    service.http.ca_file = ABOX_MQTT_PUBLIC_CA_FILE;
+    return (uint8_t)ABoxEnrollmentEc800Http_SetCaPem(&service.http,
+        (const uint8_t *)abox_mqtt_public_ca_pem, sizeof(abox_mqtt_public_ca_pem) - 1U);
+}
+
+static void prepare_mqtt_ca(void)
+{
+    if (WingEnrollment_MqttCaReady() || !service.initialized || service.http.blocked ||
+        !EC_Power_IsOnDone() || !OtaService_IsProvisioned() || OtaService_IsBusy()) return;
+    if (!service.http.ca_verified) {
+        ABoxEnrollmentEc800Http_PrepareCa(&service.http);
+        return;
+    }
+    /* Both files are checked by the same UFS owner, one at a time. */
+    if (!ABoxEnrollmentEc800Http_SetCaPem(&service.http,
+            abox_enrollment_ca_pem, sizeof(abox_enrollment_ca_pem) - 1U)) {
+        service.http.blocked = 1U;
+        return;
+    }
+    service.http.ca_file = enrollment_ca_file;
+}
+
+uint8_t WingEnrollment_MqttCaReady(void)
+{ return service.initialized && service.http.ca_file == enrollment_ca_file; }
 
 static uint32_t now(void* user) { (void)user; return HAL_GetTick(); }
 static int needed(void* user) { (void)user; return !BoardConfig_HasMqttCredentials(); }
 static int ready(void* user)
 {
     (void)user;
-    if (!BoardConfig_StorageReady() || !OTA_Info_Recover() || !EC_Power_IsOnDone() || !OtaService_IsProvisioned() || OtaService_IsBusy() ||
+    if (!WingEnrollment_MqttCaReady() || !BoardConfig_StorageReady() || !OTA_Info_Recover() || !EC_Power_IsOnDone() || !OtaService_IsProvisioned() || OtaService_IsBusy() ||
         MQTT_V4_StoreBusy() || ABoxEc800At_IsBusy(MQTT_Core_AtCore())) return 0;
     if (!MQTT_Core_IsIccidValid()) { MQTT_Core_RequestIccid(); return 0; }
     return 1;
@@ -93,8 +122,8 @@ uint8_t WingEnrollment_Init(Ec800AtCore_t* at)
         sizeof(url),sizeof(body),sizeof(response),sizeof(request_id),sizeof(poll_token)};
     if (!identity(NULL,&id) || !ABoxMqttTrialExecutor_Init(&executor,&trial) ||
         !ABoxEnrollmentService_Init(&service,at,ABOX_EC800_OWNER_PRODUCT_BASE+2U,
-            "UFS:enrollment_ca_v1.pem","https://zxwl.ntiov.com:20444",&buffers,0U,&port) ||
-        !ABoxEnrollmentEc800Http_SetCaPem(&service.http,abox_enrollment_ca_pem,sizeof(abox_enrollment_ca_pem)-1U))
+            ABOX_MQTT_PUBLIC_CA_FILE,"https://zxwl.ntiov.com:20444",&buffers,0U,&port) ||
+        !select_mqtt_ca())
         return 0U;
     working=ABOX_MQTT_TRIAL_ACTION_NONE;
     return 1U;
@@ -149,9 +178,14 @@ void WingEnrollment_Task(void)
         working=ABOX_MQTT_TRIAL_ACTION_NONE;
         ABoxMqttTrial_Event(&trial,working_session,event,trial.proof,tick);
     }
+    prepare_mqtt_ca();
     ABoxEnrollmentService_Poll(&service);
 }
-void WingEnrollment_AfterModemReset(void) { ABoxEnrollmentService_AfterModemReset(&service); }
+void WingEnrollment_AfterModemReset(void)
+{
+    ABoxEnrollmentService_AfterModemReset(&service);
+    if (service.initialized && !select_mqtt_ca()) service.http.blocked = 1U;
+}
 #ifdef TOP_WING_HOST_TEST
 ABoxEnrollmentService* WingEnrollment_TestService(void) { return &service; }
 #endif

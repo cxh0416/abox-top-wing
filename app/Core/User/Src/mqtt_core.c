@@ -15,7 +15,6 @@
 enum { TOPIC_CAPACITY = 128U, PAYLOAD_CAPACITY = 1025U };
 static MQTT_CoreConfig_t g_config;
 static ABoxMqttEc800Bridge g_bridge;
-static ABoxMqttEc800Config g_transport_config;
 static const char *g_subscriptions[4];
 static Ec800AtCore_t *g_at;
 static MQTT_CoreMsgCallback_t g_message;
@@ -56,31 +55,31 @@ static void modem_reset(void *user)
     (void)user;
     MQTT_Core_Reset();
 }
-static void build_config(void)
+static void build_config(ABoxMqttEc800Config *config)
 {
     uint8_t i;
-    memset(&g_transport_config, 0, sizeof(g_transport_config));
-    g_transport_config.apn = "CMNET";
-    g_transport_config.host = g_config.server_host;
-    g_transport_config.port = g_config.server_port;
-    g_transport_config.client_id = g_config.client_id;
-    g_transport_config.username = g_config.username;
-    g_transport_config.password = g_config.password;
-    g_transport_config.client_index = g_config.client_idx;
-    g_transport_config.subscription_count = g_config.sub_topic_count;
+    memset(config, 0, sizeof(*config));
+    config->apn = "CMNET";
+    config->host = g_config.server_host;
+    config->port = g_config.server_port;
+    config->client_id = g_config.client_id;
+    config->username = g_config.username;
+    config->password = g_config.password;
+    config->client_index = g_config.client_idx;
+    config->subscription_count = g_config.sub_topic_count;
     for (i = 0U; i < 4U; ++i)
         g_subscriptions[i] = g_config.sub_topics[i];
-    g_transport_config.subscriptions = g_subscriptions;
-    g_transport_config.command_timeout_ms = 5000U;
-    g_transport_config.open_timeout_ms = 125000U;
-    g_transport_config.connect_timeout_ms = 10000U;
-    g_transport_config.subscribe_timeout_ms = 5000U;
-    g_transport_config.publish_timeout_ms = 15000U;
-    g_transport_config.retry_delay_ms = 4000U;
-    g_transport_config.legacy_json = 1U;
-    g_transport_config.mqtt_version = g_config.tls_enabled ? 4U : 0U;
-    g_transport_config.pdp_context_id = g_config.tls_enabled ? 1U : 0U;
-    g_transport_config.clean_session = 1U;
+    config->subscriptions = g_subscriptions;
+    config->command_timeout_ms = 5000U;
+    config->open_timeout_ms = 125000U;
+    config->connect_timeout_ms = 10000U;
+    config->subscribe_timeout_ms = 5000U;
+    config->publish_timeout_ms = 15000U;
+    config->retry_delay_ms = 4000U;
+    config->legacy_json = 1U;
+    config->mqtt_version = g_config.tls_enabled ? 4U : 0U;
+    config->pdp_context_id = g_config.tls_enabled ? 1U : 0U;
+    config->clean_session = 1U;
 }
 
 void MQTT_Core_Init(const MQTT_CoreConfig_t *config, MQTT_CoreMsgCallback_t callback)
@@ -94,7 +93,6 @@ void MQTT_Core_Init(const MQTT_CoreConfig_t *config, MQTT_CoreMsgCallback_t call
     g_modem_ready = 0U;
     g_ready_seq = 0U;
     g_last_rx_tick = g_last_pub_tick = HAL_GetTick();
-    build_config();
     if (g_at) MQTT_Core_SetAtCore(g_at);
 }
 
@@ -107,6 +105,7 @@ void MQTT_Core_SetPublishObserver(MQTT_CorePublishObserver_t observer, void *use
 void MQTT_Core_SetAtCore(Ec800AtCore_t *at)
 {
     ABoxMqttEc800Buffers buffers;
+    ABoxMqttEc800Config transport_config;
     static const ABoxMqttEc800BridgeHooks hooks = {
         .message = message,
         .publish_event = publish_event,
@@ -122,7 +121,8 @@ void MQTT_Core_SetAtCore(Ec800AtCore_t *at)
     buffers.payload = g_payload; buffers.payload_capacity = sizeof(g_payload);
     buffers.publish_payload = g_outgoing;
     buffers.publish_capacity = sizeof(g_outgoing);
-    if (!ABoxMqttEc800Bridge_Init(&g_bridge, at, &g_transport_config,
+    build_config(&transport_config);
+    if (!ABoxMqttEc800Bridge_Init(&g_bridge, at, &transport_config,
                                    &buffers, &hooks,
                                    ABOX_EC800_OWNER_PRODUCT_BASE + 5U,
                                    HAL_GetTick())) {
@@ -211,7 +211,6 @@ void MQTT_Core_UpdateBroker(const char *host, uint16_t port,
     if (port) g_config.server_port = port;
     copy_text(g_config.username, sizeof(g_config.username), username);
     copy_text(g_config.password, sizeof(g_config.password), password);
-    build_config();
 }
 void MQTT_Core_ClearBroker(void)
 {
@@ -223,6 +222,7 @@ void MQTT_Core_ClearBroker(void)
 uint8_t MQTT_Core_ApplyRuntimeConfig(const ABoxMqttConfig *config)
 {
     ABoxMqttEc800State state;
+    ABoxMqttEc800Config transport_config;
     if (!config || !config->host || !config->username ||
         !config->password || !config->port || !g_bridge.initialized ||
         strlen(config->host) >= sizeof(g_config.server_host) ||
@@ -236,9 +236,11 @@ uint8_t MQTT_Core_ApplyRuntimeConfig(const ABoxMqttConfig *config)
     g_config.tls_enabled = config->tls_enabled;
     g_config.client_idx = config->tls_enabled ? 1U : 0U;
     g_config.ssl_ctx_id = 2U;
-    build_config();
+    build_config(&transport_config);
+    if (config->tls_enabled && config->tls_credentials.mode == ABOX_TLS_AUTH_CA)
+        transport_config.ca_retry_context = g_config.ssl_ctx_id;
     return (uint8_t)ABoxMqttEc800Bridge_Configure(&g_bridge,
-                                                    &g_transport_config);
+                                                    &transport_config);
 }
 void MQTT_Core_SetTopics(const char *const *topics, uint8_t count,
                          const char *pub_topic)
@@ -251,7 +253,6 @@ void MQTT_Core_SetTopics(const char *const *topics, uint8_t count,
                   topics[i]);
     g_config.sub_topic_count = count;
     copy_text(g_config.pub_topic, sizeof(g_config.pub_topic), pub_topic);
-    build_config();
 }
 uint8_t MQTT_Core_IsReady(void)
 {
@@ -333,6 +334,6 @@ uint8_t MQTT_Core_IsRxCollecting(void)
 { return g_bridge.initialized && g_bridge.transport.rx.state != 0; }
 
 void MQTT_Core_SetDeviceId(const char *id)
-{ copy_text(g_config.client_id, sizeof(g_config.client_id), id); build_config(); }
+{ copy_text(g_config.client_id, sizeof(g_config.client_id), id); }
 
 Ec800AtCore_t* MQTT_Core_AtCore(void) { return g_at; }

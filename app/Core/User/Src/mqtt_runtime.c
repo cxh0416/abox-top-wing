@@ -1,4 +1,6 @@
 #include "mqtt_runtime.h"
+#include "abox_mqtt_public_ca.h"
+#include "wing_enrollment.h"
 #include <string.h>
 #include "app_log.h"
 #include "board_config.h"
@@ -14,7 +16,7 @@ static uint8_t endpoint_pending;
 static char pending_host[64], pending_user[32], pending_password[32];
 static uint16_t pending_port;
 static uint8_t pending_tls;
-static uint8_t ca_ready(void* user) { (void)user; return OtaService_IsProvisioned() && !OtaService_IsBusy(); }
+static uint8_t ca_ready(void* user) { (void)user; return WingEnrollment_MqttCaReady() && OtaService_IsProvisioned() && !OtaService_IsBusy(); }
 static uint8_t time_valid(void* user) { (void)user; return TimeBase_IsValid(); }
 static void observe(void* user, const char* line) { (void)user; TimeBase_UpdateFromCCLK(line); }
 static void changed(void* user, ABoxMqttRuntimeState state, const char* stage)
@@ -69,6 +71,7 @@ uint8_t MqttRuntime_Init(void)
         options.probe_tls_capability = 1U;
         options.query_clock_mode = 1U;
         options.ca_ciphersuite = 0xC02BU;
+        options.ca_file = ABOX_MQTT_PUBLIC_CA_FILE;
         port.ca_ready = ca_ready; port.time_valid = time_valid;
         port.observe_modem_line = observe; port.state_changed = changed;
         initialized = ABoxMqttRuntime_Init(&g_runtime, MQTT_Core_AtCore(), &port, &options,

@@ -23,6 +23,7 @@ const BoardConfigStore_t* BoardConfig_Get(void) { return &saved; }
 uint8_t BoardConfig_HasMqttCredentials(void) { return saved_available; }
 void MQTT_Core_ClearBroker(void) {}
 uint8_t OtaService_IsProvisioned(void) { return 1U; }
+uint8_t WingEnrollment_MqttCaReady(void) { return 1U; }
 uint8_t OtaService_IsBusy(void) { return busy; }
 uint8_t TimeBase_IsValid(void) { return 1U; }
 void TimeBase_UpdateFromCCLK(const char* line) { (void)line; }

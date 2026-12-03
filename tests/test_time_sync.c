@@ -75,7 +75,7 @@ int main(void)
     TimeSync_TestReset(); TimeBase_Init(); mono=0; tls=ready=1U; generation=1U;
     TimeBase_UpdateFromCCLK("+CTZU: 3");
     TimeBase_UpdateFromCCLK("+CCLK: \"70/01/01,08:00:00+32\"");
-    assert(TimeBase_IsValid() && TimeBase_GetReportedMs()==0U);
+    assert(!TimeBase_IsValid() && TimeBase_GetReportedMs()==0U); /* EC800 Unix epoch at cold start. */
     TimeSync_Init("W1"); mono=25000U; TimeSync_Task(); assert(last_timestamp==0U);
     strcpy(stale,last_id);
     TimeSync_TestReset(); TimeBase_Init(); mono=0; generation=1U;

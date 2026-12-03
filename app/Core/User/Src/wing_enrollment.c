@@ -33,10 +33,17 @@ static char body[512] __attribute__((section(".ota_work"), aligned(4)));
 static char response[1025] __attribute__((section(".ota_work"), aligned(4)));
 static char request_id[48], poll_token[64];
 static uint32_t proof_heartbeat;
+#ifndef ENROLL_ORIGIN
+#define ENROLL_ORIGIN "https://zxwl.ntiov.com:20444"
+#endif
+
 static const char enrollment_ca_file[] = "UFS:enrollment_ca_v1.pem";
+
+static uint8_t public_ca_verified;
 
 static uint8_t select_mqtt_ca(void)
 {
+    public_ca_verified = 0U;
     service.http.ca_file = ABOX_MQTT_PUBLIC_CA_FILE;
     return (uint8_t)ABoxEnrollmentEc800Http_SetCaPem(&service.http,
         (const uint8_t *)abox_mqtt_public_ca_pem, sizeof(abox_mqtt_public_ca_pem) - 1U);
@@ -51,16 +58,24 @@ static void prepare_mqtt_ca(void)
         return;
     }
     /* Both files are checked by the same UFS owner, one at a time. */
+    service.http.ca_file = enrollment_ca_file;
     if (!ABoxEnrollmentEc800Http_SetCaPem(&service.http,
             abox_enrollment_ca_pem, sizeof(abox_enrollment_ca_pem) - 1U)) {
         service.http.blocked = 1U;
         return;
     }
-    service.http.ca_file = enrollment_ca_file;
+    public_ca_verified = 1U;
 }
 
 uint8_t WingEnrollment_MqttCaReady(void)
-{ return service.initialized && service.http.ca_file == enrollment_ca_file; }
+{ return service.initialized && public_ca_verified; }
+
+uint8_t WingEnrollment_DeviceCaReady(void)
+{
+    return WingEnrollment_MqttCaReady() && EC_Power_IsOnDone() &&
+           OtaService_IsProvisioned() && !OtaService_IsBusy() &&
+           !MQTT_V4_StoreBusy() && ABoxEnrollmentService_PrepareDeviceCa(&service);
+}
 
 static uint32_t now(void* user) { (void)user; return HAL_GetTick(); }
 static int needed(void* user) { (void)user; return !BoardConfig_HasMqttCredentials(); }
@@ -122,7 +137,8 @@ uint8_t WingEnrollment_Init(Ec800AtCore_t* at)
         sizeof(url),sizeof(body),sizeof(response),sizeof(request_id),sizeof(poll_token)};
     if (!identity(NULL,&id) || !ABoxMqttTrialExecutor_Init(&executor,&trial) ||
         !ABoxEnrollmentService_Init(&service,at,ABOX_EC800_OWNER_PRODUCT_BASE+2U,
-            ABOX_MQTT_PUBLIC_CA_FILE,"https://zxwl.ntiov.com:20444",&buffers,0U,&port) ||
+            enrollment_ca_file,ENROLL_ORIGIN,&buffers,0U,&port) ||
+        !ABoxEnrollmentService_UseDeviceCa(&service, abox_enrollment_ca_pem, sizeof(abox_enrollment_ca_pem) - 1U) ||
         !select_mqtt_ca())
         return 0U;
     working=ABOX_MQTT_TRIAL_ACTION_NONE;

@@ -1,5 +1,7 @@
 # top_flying_wing 正式烧录包
 
+正式 OTA 下发前，按[A-Box V4 真实台架 OTA 验收](../../ABox_Platform/docs/internal/v4_common_maintenance.md#正式-ota-的台架验收)核对台架任务号、镜像 SHA-256 和独立设备读回。
+
 App 版本：`{{FIRMWARE_VERSION}}`。公共 Boot：`{{BOOT_VERSION}}`。
 
 ## 文件与地址

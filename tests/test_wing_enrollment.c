@@ -63,7 +63,8 @@ static void boot(void)
 static void approve(void)
 {
     ABoxEnrollmentService* s=WingEnrollment_TestService();
-    const char* packet="{\"status\":\"approved\",\"vid\":\"TFW-APPROVED\",\"mqtt\":{\"host\":\"broker.example\",\"port\":19688,\"username\":\"abox_user\",\"password\":\"demo-enroll-secret\",\"tlsEnabled\":true,\"tlsProfileId\":\"0\"}}";
+    strcpy(s->enrollment.buffers.request_id, "wing-1");
+    const char* packet="{\"requestId\":\"wing-1\",\"status\":\"approved\",\"vid\":\"TFW-APPROVED\",\"mqtt\":{\"mqttCaProfile\":\"broker-rsa-v1\",\"authMode\":\"ca\",\"host\":\"mqtt-device.zxwl.ntiov.com\",\"port\":19688,\"username\":\"abox_user\",\"password\":\"demo-enroll-secret\",\"tlsEnabled\":true,\"tlsProfileId\":\"0\"}}";
     strcpy(s->enrollment.buffers.response,packet);s->enrollment.state=ABOX_ENROLLMENT_HTTP;s->enrollment.have_request=1;
     ABoxEnrollment_OnHttp(&s->enrollment,200,strlen(packet),1,tick);
     assert(s->enrollment.state==ABOX_ENROLLMENT_TRIAL);

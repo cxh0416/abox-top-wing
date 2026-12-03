@@ -113,6 +113,7 @@ uint16_t AppLog_Dump(char* out, uint16_t out_sz)
     if (out && out_sz) out[0] = '\0';
     return 0U;
 }
+uint8_t BoardConfig_HasMqttCredentials(void) { return info_config.mqtt_username[0] && info_config.mqtt_password[0]; }
 const BoardConfigStore_t* BoardConfig_Get(void)
 {
     return &info_config;
@@ -199,6 +200,18 @@ int main(void)
     cJSON* info=cJSON_GetObjectItem(cJSON_GetObjectItem(info_root,"data"),"result");
     assert(cJSON_IsBool(cJSON_GetObjectItem(info,"mqttTlsActive")));
     assert(cJSON_GetObjectItem(cJSON_GetObjectItem(info,"maintenanceProtocols"),"mqttConfigTransaction")->valueint==1);
+    cJSON_Delete(info_root);
+    MQTT_App_ResetResponseState();
+    info_params = cJSON_CreateObject();
+    cJSON_AddStringToObject(info_params,"action","get_info");
+    cJSON_AddStringToObject(info_params,"view","mqtt");
+    MQTT_App_TestHandleConfig(long_request,info_params);
+    cJSON_Delete(info_params);
+    assert(response_code()==200U && strlen(g_mqtt_app_resp_payload)<=1024U);
+    info_root=cJSON_Parse(g_mqtt_app_resp_payload);
+    info=cJSON_GetObjectItem(cJSON_GetObjectItem(info_root,"data"),"result");
+    assert(!strcmp(cJSON_GetObjectItem(info,"mqttCaProfile")->valuestring,"broker-rsa-v1"));
+    assert(cJSON_IsString(cJSON_GetObjectItem(info,"mqttUsername")));
     cJSON_Delete(info_root); maximal_info=0;
 
     cJSON* params;

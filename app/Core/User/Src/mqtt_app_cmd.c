@@ -21,6 +21,7 @@
 #include "mqtt_runtime.h"
 #include "abox_cloud_queue.h"
 #include "abox_cloud_internal_v2.h"
+#include "abox_mqtt_device_ca.h"
 #include "abox_cloud_response.h"
 
 #define PRODUCT_ID "top_flying_wing"
@@ -151,18 +152,34 @@ static const char* boot_state_name(uint32_t state)
     }
 }
 
-static cJSON* device_info(void)
+static cJSON* device_info(const cJSON* params)
 {
     cJSON* obj = cJSON_CreateObject();
     const BoardConfigStore_t* cfg = BoardConfig_Get();
-    BootStateRecord_t state;
-    ABoxBootV2Descriptor descriptor;
-    uint8_t have_state = BootState_Load(&state);
-    uint8_t descriptor_valid = ABoxBootV2_DescriptorRead(&descriptor) && ABoxBootV2_DescriptorValid(&descriptor);
+    const cJSON* view = cJSON_GetObjectItemCaseSensitive(params, "view");
     if (!obj) return 0;
     cJSON_AddStringToObject(obj, "vid", cfg->vid);
     cJSON_AddStringToObject(obj, "product", PRODUCT_ID);
     cJSON_AddStringToObject(obj, "fwVersion", TopFlyingWing_AppFwVersion());
+    cJSON_AddStringToObject(obj, "mqttHost", cfg->mqtt_host);
+    cJSON_AddNumberToObject(obj, "mqttPort", cfg->mqtt_port);
+    cJSON_AddBoolToObject(obj, "mqttTls", (cfg->flags & BOARD_CONFIG_FLAG_MQTT_TLS) != 0U);
+    cJSON_AddBoolToObject(obj, "mqttTlsActive", MqttRuntime_IsTlsActive());
+    cJSON_AddNumberToObject(obj, "mqttTlsProfileId", 0U);
+    cJSON_AddStringToObject(obj, "mqttAuthMode", "ca");
+    cJSON* protocols = cJSON_AddObjectToObject(obj, "maintenanceProtocols");
+    if (protocols) { cJSON_AddNumberToObject(protocols, "mqttConfigTransaction", 1U); cJSON_AddNumberToObject(protocols, "vidChangeTransaction", 1U); }
+    cJSON_AddBoolToObject(obj, "otaBusy", OtaService_IsBusy() ? 1 : 0);
+    if (cJSON_IsString(view) && !strcmp(view->valuestring, "mqtt")) {
+        cJSON_AddStringToObject(obj, "mqttCaProfile", ABOX_MQTT_DEVICE_CA_PROFILE);
+        cJSON_AddStringToObject(obj, "mqttDeviceCaHost", ABOX_MQTT_DEVICE_PRIMARY_HOST);
+        cJSON_AddStringToObject(obj, "mqttUsername", cfg->mqtt_username);
+        return obj;
+    }
+    BootStateRecord_t state;
+    ABoxBootV2Descriptor descriptor;
+    uint8_t have_state = BootState_Load(&state);
+    uint8_t descriptor_valid = ABoxBootV2_DescriptorRead(&descriptor) && ABoxBootV2_DescriptorValid(&descriptor);
     cJSON_AddStringToObject(obj, "bootVersion", descriptor_valid ? descriptor.build_version : "");
     cJSON_AddBoolToObject(obj, "bootDescriptorValid", descriptor_valid ? 1 : 0);
     cJSON_AddNumberToObject(obj, "bootApiVersion", descriptor_valid ? descriptor.abi_version : 0U);
@@ -174,15 +191,6 @@ static cJSON* device_info(void)
     cJSON_AddStringToObject(obj, "otaState", boot_state_name(have_state ? state.state : BOOT_STATE_NORMAL));
     cJSON_AddStringToObject(obj, "otaPhase", OtaService_Phase());
     cJSON_AddBoolToObject(obj, "otaReady", OtaService_IsReady() ? 1 : 0);
-    cJSON_AddBoolToObject(obj, "otaBusy", OtaService_IsBusy() ? 1 : 0);
-    cJSON_AddStringToObject(obj, "mqttHost", cfg->mqtt_host);
-    cJSON_AddNumberToObject(obj, "mqttPort", cfg->mqtt_port);
-    cJSON_AddBoolToObject(obj, "mqttTls", (cfg->flags & BOARD_CONFIG_FLAG_MQTT_TLS) != 0U);
-    cJSON_AddBoolToObject(obj, "mqttTlsActive", MqttRuntime_IsTlsActive());
-    cJSON_AddNumberToObject(obj, "mqttTlsProfileId", 0U);
-    cJSON_AddStringToObject(obj, "mqttAuthMode", "ca");
-    cJSON* protocols = cJSON_AddObjectToObject(obj, "maintenanceProtocols");
-    if (protocols) { cJSON_AddNumberToObject(protocols, "mqttConfigTransaction", 1U); cJSON_AddNumberToObject(protocols, "vidChangeTransaction", 1U); }
     cJSON_AddBoolToObject(obj, "trustedTime", TimeBase_IsTrusted());
     cJSON_AddNumberToObject(obj, "canBus", TOP_WING_CAN_BUS);
     cJSON_AddNumberToObject(obj, "canBitrate", 500000U);
@@ -206,7 +214,7 @@ static void handle_internal_config(const char* request_id, cJSON* params)
 {
     cJSON* action = cJSON_GetObjectItem(params, "action");
     const char* name = cJSON_IsString(action) ? action->valuestring : "";
-    if (strcmp(name, "get_info") == 0) { build_response(RESP_INTERNAL_CONFIG, request_id, 200U, WING_ACTION_NONE, 0U, device_info()); return; }
+    if (strcmp(name, "get_info") == 0) { build_response(RESP_INTERNAL_CONFIG, request_id, 200U, WING_ACTION_NONE, 0U, device_info(params)); return; }
     if (strcmp(name, "get_log") == 0)
     {
         char logs[640];
@@ -233,7 +241,17 @@ static void handle_internal_config(const char* request_id, cJSON* params)
         ABoxCloudMqttTlsCandidate candidate;
         if (!MQTT_V4_StoreCanErase() || WingController_GetSnapshot()->can_session != WING_CAN_SESSION_IDLE_SILENT)
         { build_response(RESP_INTERNAL_CONFIG, request_id, 4003U, WING_ACTION_NONE, 0U, 0); return; }
-        if (!ABoxCloudInternalV2_MqttTlsCandidate(params, &candidate) || candidate.tls_profile_id != 0U)
+        int valid;
+        if (cJSON_GetObjectItemCaseSensitive(params, "mqttCaProfile")) {
+            const BoardConfigStore_t *saved = BoardConfig_Get();
+            valid = BoardConfig_HasMqttCredentials() &&
+                    ABoxCloudInternalV2_DeviceCaCandidate(params, &candidate) &&
+                    ABoxCloudInternalV2_BindDeviceCaIdentity(&candidate, saved->vid,
+                                                             saved->mqtt_username, saved->mqtt_password);
+        } else {
+            valid = ABoxCloudInternalV2_MqttTlsCandidate(params, &candidate);
+        }
+        if (!valid || candidate.tls_profile_id != 0U)
         { build_response(RESP_INTERNAL_CONFIG, request_id, 4001U, WING_ACTION_NONE, 0U, 0); return; }
         uint16_t reply=MQTT_App_MqttTrialReply(request_id,candidate.vid,candidate.host,candidate.port,
                                                 candidate.username,candidate.password);

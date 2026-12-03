@@ -1,4 +1,5 @@
 #include "mqtt_core.h"
+#include "abox_mqtt_device_ca.h"
 
 #include "abox_mqtt_ec800_bridge.h"
 #include "app_log.h"
@@ -22,7 +23,8 @@ static MQTT_CorePublishObserver_t g_publish_observer;
 static void *g_publish_observer_user;
 static uint8_t g_header[192], g_topic[TOPIC_CAPACITY];
 static uint8_t g_payload[PAYLOAD_CAPACITY], g_outgoing[PAYLOAD_CAPACITY];
-static uint8_t g_modem_ready;
+static uint8_t g_modem_ready, g_cold_iccid_requested;
+static uint32_t g_cold_iccid_at;
 static uint32_t g_ready_seq, g_last_rx_tick, g_last_pub_tick;
 
 static void message(void *user, const char *topic, const char *payload)
@@ -90,7 +92,7 @@ void MQTT_Core_Init(const MQTT_CoreConfig_t *config, MQTT_CoreMsgCallback_t call
     g_publish_observer = NULL;
     g_publish_observer_user = NULL;
     memset(&g_bridge, 0, sizeof(g_bridge));
-    g_modem_ready = 0U;
+    g_modem_ready = g_cold_iccid_requested = 0U;
     g_ready_seq = 0U;
     g_last_rx_tick = g_last_pub_tick = HAL_GetTick();
     if (g_at) MQTT_Core_SetAtCore(g_at);
@@ -143,6 +145,7 @@ void MQTT_Core_Reset(void)
     /* The transport's RDY handler resets its own state once. This callback
      * only invalidates the product-facing receipt and identity caches. */
     g_modem_ready = 1U;
+    g_cold_iccid_requested = 0U;
     MQTT_V4_StoreOnModemReset();
     WingEnrollment_AfterModemReset();
     ABoxMqttReceipt_Invalidate(&g_bridge.receipt);
@@ -237,7 +240,8 @@ uint8_t MQTT_Core_ApplyRuntimeConfig(const ABoxMqttConfig *config)
     g_config.client_idx = config->tls_enabled ? 1U : 0U;
     g_config.ssl_ctx_id = 2U;
     build_config(&transport_config);
-    if (config->tls_enabled && config->tls_credentials.mode == ABOX_TLS_AUTH_CA)
+    if (config->tls_enabled && config->tls_credentials.mode == ABOX_TLS_AUTH_CA
+        && !ABoxMqttDeviceCa_IsHost(config->host))
         transport_config.ca_retry_context = g_config.ssl_ctx_id;
     return (uint8_t)ABoxMqttEc800Bridge_Configure(&g_bridge,
                                                     &transport_config);
@@ -317,9 +321,17 @@ void MQTT_Core_CancelPendingPublish(void)
 }
 void MQTT_Core_RequestIccid(void)
 {
-    if (g_bridge.initialized && !g_bridge.transport.enabled && !ABoxEc800At_IsBusy(g_at))
+    if (g_bridge.initialized && !g_bridge.transport.enabled)
     {
-        (void)ABoxEc800Iccid_Request(&g_bridge.iccid, HAL_GetTick());
+        const uint32_t now = HAL_GetTick();
+        /* Enrollment runs before MQTT starts polling its background owners. */
+        ABoxEc800Iccid_Poll(&g_bridge.iccid, now);
+        if (!g_bridge.iccid.valid && !g_bridge.iccid.pending && !ABoxEc800At_IsBusy(g_at) &&
+            (!g_cold_iccid_requested || now - g_cold_iccid_at >= 10000U) &&
+            ABoxEc800Iccid_Request(&g_bridge.iccid, now)) {
+            g_cold_iccid_at = now;
+            g_cold_iccid_requested = 1U;
+        }
         return;
     }
     (void)ABoxMqttEc800Bridge_RequestIccid(&g_bridge, HAL_GetTick());

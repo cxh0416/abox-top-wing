@@ -47,7 +47,7 @@ set(TOP_WING_CAN_BUS "2" CACHE STRING "Top flying wing CAN port (1 or 2)")
 if(NOT TOP_WING_CAN_BUS MATCHES "^[12]$")
     message(FATAL_ERROR "TOP_WING_CAN_BUS must be 1 or 2")
 endif()
-set(TOP_FLYING_WING_APP_FW_VERSION "top-flying-wing-1.1.20-st" CACHE STRING "Top flying wing App firmware version")
+set(TOP_FLYING_WING_APP_FW_VERSION "top-flying-wing-1.1.20-v2" CACHE STRING "Top flying wing App firmware version")
 
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
@@ -134,8 +134,8 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
 if(TOP_WING_GD32)
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ABOX_UART_ENABLED_MASK=0x01U)
-    if(NOT TOP_FLYING_WING_APP_FW_VERSION MATCHES "-gd$")
-        message(FATAL_ERROR "V1 GD32 App version must end in -gd")
+    if(NOT TOP_FLYING_WING_APP_FW_VERSION MATCHES "-(v1|gd)$")
+        message(FATAL_ERROR "V1 GD32 App version must end in -v1 or the legacy -gd")
     endif()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/User/gd32/main_gd32.c
         Core/User/gd32/wing_gd_can.c Core/Src/syscalls.c Core/Src/sysmem.c)
@@ -148,8 +148,8 @@ if(TOP_WING_GD32)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/User/gd32/startup_gd32_wing.c)
     target_include_directories(${CMAKE_PROJECT_NAME} BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/Core/User/gd32")
 else()
-    if(NOT TOP_FLYING_WING_APP_FW_VERSION MATCHES "-st$")
-        message(FATAL_ERROR "V2 STM32 App version must end in -st")
+    if(NOT TOP_FLYING_WING_APP_FW_VERSION MATCHES "-(v2|st)$")
+        message(FATAL_ERROR "V2 STM32 App version must end in -v2 or the legacy -st")
     endif()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/User/Src/abox_product_port.c
         "${ABOX_PLATFORM_ROOT}/targets/stm32f105_ec800_v1/enrollment_identity_stm32f105.c")

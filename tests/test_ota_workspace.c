@@ -59,6 +59,10 @@ int main(void)
     assert(!WingOta_TestDescriptorMatches(&descriptor, 1U));
     strcpy(request.version, "top-flying-wing-1.2.0");
     assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-gd", 1U));
+    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-v1", 1U));
+    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-v2", 0U));
+    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-v1", 0U));
+    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-v2", 1U));
     assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0", 1U));
     assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-gd", 0U));
     assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-gd-wip", 0U));

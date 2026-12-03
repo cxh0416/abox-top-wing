@@ -2,7 +2,7 @@
 
 正式 OTA 下发前，按[A-Box V4 真实台架 OTA 验收](../ABox_Platform/docs/internal/v4_common_maintenance.md#正式-ota-的台架验收)核对台架任务号、镜像 SHA-256 和独立设备读回。
 
-产品标识固定为 `top_flying_wing`，本分支默认 App 版本为 `top-flying-wing-1.1.18-st`；V1 对应 `top-flying-wing-1.1.18-gd`。两种硬件分别使用各自的公共冻结 Boot；已有 `dist/` 的实际版本以其清单为准。
+产品标识固定为 `top_flying_wing`，本分支默认 App 版本为 `top-flying-wing-1.1.18-v2`；V1 对应 `top-flying-wing-1.1.18-v1`。两种硬件分别使用各自的公共冻结 Boot；已有 `dist/` 的实际版本以其清单为准。
 
 公共组件、完整 Boot 边界和其他产品迁移状态见 `platform/README.md`、`platform/docs/PLATFORM_CONTRACT.md`、`platform/docs/PRODUCT_MATRIX.md`。
 
@@ -49,12 +49,12 @@ V4 接口定义见 [A-BOX 设备公共 MQTT 协议 V4](https://github.com/cxh041
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\test_host.ps1
-python .\tools\build_paired_release.py --version top-flying-wing-1.1.18-st --candidate build/candidate-pair
+python .\tools\build_paired_release.py --version top-flying-wing-1.1.18-v2 --candidate build/candidate-pair
 powershell -ExecutionPolicy Bypass -File .\tools\build_release.ps1
 powershell -ExecutionPolicy Bypass -File .\tools\test_v4.ps1 -ServiceRoot D:\work\device-ota-service
 ```
 
-候选目录必须是 `dist/` 之外的新目录，候选不能作为正式发布或 OTA 版本。正式打包要求产品和平台工作区干净且子模块与提交一致，分别构建 V1/GD32 和 V2/STM32 App，检查各自的冻结 Boot、版本及 MCU 标记，全部通过后将 `dist/` 整体替换为 `v1/` 与 `v2/` 配对包。发布前应确认版本未在 OTA 仓库使用。
+候选目录必须是 `dist/` 之外的新目录，候选不能作为正式发布或 OTA 版本。正式打包要求产品和平台工作区干净且子模块与提交一致，分别构建 V1/GD32 和 V2/STM32 App，检查各自的冻结 Boot、版本及 MCU 标记，全部通过后将 `dist/` 整体替换为 `v1/` 与 `v2/` 配对包。发布前应确认版本未在 OTA 仓库使用。仍只接受 `-gd`、`-st` 的设备可先安装同板型过渡版，打包时显式传入旧 `-st` 版本。
 
 每种硬件的 Full 含 Boot、App 和匹配的 Boot State A/B，覆盖到 `0x0803F7FF`，不包含配置页 `0x0803F800`。线刷时参考对应 `dist/v1/README_FLASH.md` 或 `dist/v2/README_FLASH.md`，仅擦写文件覆盖的页；Full 会覆盖配置恢复页 `0x0803E000`，须先确认没有待恢复的配置事务。旧单版 `package_release.ps1` 已停用。
 

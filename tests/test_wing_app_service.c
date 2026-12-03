@@ -1,4 +1,5 @@
 #include "wing_app_service.h"
+#include "ec_power.h"
 #ifdef ABOX_MCU_GD32F105
 #include "abox_board.h"
 #include "abox_uart.h"
@@ -21,7 +22,8 @@ static unsigned order_size;
 static void record(char c) { assert(order_size<sizeof(order)-1); order[order_size++]=c; order[order_size]=0; }
 uint32_t HAL_GetTick(void) { return now; }
 void EC_Power_Task(void) { }
-int EC_Power_IsOnDone(void) { return power_done; }
+uint8_t EC_Power_IsOnDone(void) { return power_done; }
+void EC_Power_ForceOff(void) { power_done = 0; }
 void EC_Power_StartRestartSequence(void) { ++restarts; power_done=0; }
 #ifdef ABOX_MCU_GD32F105
 int ABoxUart_AbortRx(ABoxUartId id)

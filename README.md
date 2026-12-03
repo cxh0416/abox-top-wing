@@ -1,5 +1,7 @@
 # A-BOX 顶飞翼固件
 
+正式 OTA 下发前，按[A-Box V4 真实台架 OTA 验收](../ABox_Platform/docs/internal/v4_common_maintenance.md#正式-ota-的台架验收)核对台架任务号、镜像 SHA-256 和独立设备读回。
+
 产品标识固定为 `top_flying_wing`，本分支默认 App 版本为 `top-flying-wing-1.1.18-st`；V1 对应 `top-flying-wing-1.1.18-gd`。两种硬件分别使用各自的公共冻结 Boot；已有 `dist/` 的实际版本以其清单为准。
 
 公共组件、完整 Boot 边界和其他产品迁移状态见 `platform/README.md`、`platform/docs/PLATFORM_CONTRACT.md`、`platform/docs/PRODUCT_MATRIX.md`。

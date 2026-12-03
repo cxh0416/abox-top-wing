@@ -24,6 +24,7 @@ uint8_t BoardConfig_HasMqttCredentials(void) { return saved_available; }
 void MQTT_Core_ClearBroker(void) {}
 uint8_t OtaService_IsProvisioned(void) { return 1U; }
 uint8_t WingEnrollment_MqttCaReady(void) { return 1U; }
+uint8_t WingEnrollment_DeviceCaReady(void) { return 1U; }
 uint8_t OtaService_IsBusy(void) { return busy; }
 uint8_t TimeBase_IsValid(void) { return 1U; }
 void TimeBase_UpdateFromCCLK(const char* line) { (void)line; }
@@ -47,7 +48,9 @@ static void step(void)
     if(at.active_valid)
     {
         const char* reply="OK\r\n";
-        if(strstr(command,"QSSLCFG=?"))
+        if(strstr(command,"AT+CTZU?")) reply="+CTZU: 1\r\nOK\r\n";
+        else if(strstr(command,"AT+CCLK?")) reply="+CCLK: \"26/12/01,09:00:00+00\"\r\nOK\r\n";
+        else if(strstr(command,"QSSLCFG=?"))
             reply=supported ? "+QSSLCFG: \"sslversion\",(0-3)\r\nOK\r\n" : "+QSSLCFG: \"sslversion\",(0-1)\r\nOK\r\n";
         ABoxEc800At_Feed(&at,(const uint8_t*)reply,(uint16_t)strlen(reply));
     }

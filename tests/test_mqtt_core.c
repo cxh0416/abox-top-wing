@@ -26,6 +26,23 @@ int main(void)
     assert(ABoxEc800At_Init(&at,&port));
     MQTT_Core_Init(&config,message);MQTT_Core_SetAtCore(&at);
     assert(MQTT_Core_Bridge()->initialized);
+    /* No broker/transport poll on a blank unit. An OK without +QCCID must
+     * expire and retry across tick rollover without filling the AT queue. */
+    now = UINT32_MAX - 2000U;
+    MQTT_Core_RequestIccid(); ABoxEc800At_Task(&at);
+    assert(writes == 1 && MQTT_Core_IsIccidPending());
+    const char ok[] = "\r\nOK\r\n";
+    ABoxEc800At_Feed(&at, (const uint8_t*)ok, sizeof(ok) - 1U);
+    now += 6000U;
+    MQTT_Core_RequestIccid(); ABoxEc800At_Task(&at);
+    assert(writes == 1 && !MQTT_Core_IsIccidPending());
+    now += 4000U;
+    MQTT_Core_RequestIccid(); ABoxEc800At_Task(&at);
+    assert(writes == 2 && MQTT_Core_IsIccidPending());
+    const char sim[] = "\r\n+QCCID: 89860012345678901234\r\nOK\r\n";
+    ABoxEc800At_Feed(&at, (const uint8_t*)sim, sizeof(sim) - 1U);
+    assert(MQTT_Core_IsIccidValid() && !strcmp(MQTT_Core_GetIccid(), "89860012345678901234"));
+    writes = 0; now = 0;
     MQTT_Core_SetSecurityReady(1);MQTT_Core_SetPaused(0);
     assert(MQTT_Core_Bridge()->transport.v4_backoff);
     /* Repeated runtime polling must not restart or bypass the first delay. */

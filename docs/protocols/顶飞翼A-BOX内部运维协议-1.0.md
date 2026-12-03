@@ -241,7 +241,14 @@ A-BOX 只订阅自身精确的配置和 OTA 请求 Topic。内部响应优先于
 
 当前连接和候选连接均须使用 TLS；身份保持不变。候选试运行最长 60 秒，恢复旧连接最长 90 秒。确认接受响应已发布后才试连；完成订阅、关联心跳以及配置持久化读回后才报告成功。保存失败时尝试持久恢复旧配置；无法确认恢复时阻止新的配置事务。
 
-`tlsEnabled` 必须为 `true`，`tlsProfileId` 必须为整数 `0`，其余候选字段均必填。普通 MQTT 参数切换使用当前 VID；平台独立 VID 变更入口完成身份预留和逐设备 ACL 调整后，可提交新 VID。候选使用可信域名和实际 TLS 监听端口，保持已有认证模式与逐设备凭据。事务与终态以[公共 V4 运维合同](../../platform/docs/internal/v4_common_maintenance.md)为准：先返回 `202 MQTT_CANDIDATE_TESTING`，完成订阅、心跳证明及持久化读回后返回 `200 MQTT_CONFIG_SAVED`，恢复旧 TLS 连接后返回 `500 MQTT_CANDIDATE_RESTORED`。响应丢失时平台只读核对。
+`get_info` 可在 `data.params` 中传入 `"view":"mqtt"`。此时只返回 VID、产品、固件版本、OTA 忙状态、MQTT 配置、已保存的用户名和运维能力，整包仍限 1024 字节。省略 `view` 可读取原完整设备信息。MQTT 视图中 `data.result.mqttCaProfile` 的值为
+`"broker-rsa-v1"` 时，平台可在 `set_mqtt` 的 `data.params` 中携带同名字段及相同值，
+同时指定 `host="mqtt-device.zxwl.ntiov.com"`。若 `get_info` 的 `data.result.mqttDeviceCaHost` 为字符串 `"abox-mqtt.zxwl.ntiov.com"`，也可提交该域名。两种域名均要求 `port=19688`、`tlsEnabled=true` 和
+`tlsProfileId=0`。专用根迁移时可以同时省略 `vid`、`username`、`password`。
+如果提供，这三项须同时存在并与当前逐设备配置相同。不完整的身份、未知配置名或错误目标
+按参数错误返回 `4001`。能力字段在切换前后均可读，平台通过新心跳和独立持久配置读回判定迁移结果。
+
+`tlsEnabled` 必须为 `true`，`tlsProfileId` 必须为整数 `0`，普通切换时，示例中的其余候选字段均必填。普通 MQTT 参数切换使用当前 VID；平台独立 VID 变更入口完成身份预留和逐设备 ACL 调整后，可提交新 VID。候选使用可信域名和实际 TLS 监听端口，保持已有认证模式与逐设备凭据。事务与终态以[公共 V4 运维合同](../../platform/docs/internal/v4_common_maintenance.md)为准：先返回 `202 MQTT_CANDIDATE_TESTING`，完成订阅、心跳证明及持久化读回后返回 `200 MQTT_CONFIG_SAVED`，恢复旧 TLS 连接后返回 `500 MQTT_CANDIDATE_RESTORED`。响应丢失时平台只读核对。
 
 升降控制未空闲或持久请求记录仍在保护期时，配置修改返回 `4003`，不会先断开连接。响应未确认时也不切换配置。
 

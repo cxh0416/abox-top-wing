@@ -40,7 +40,8 @@ if(ABOX_BOARD_VERSION STREQUAL "v1")
 else()
     set(TOP_WING_GD32 OFF)
 endif()
-add_subdirectory("${CMAKE_SOURCE_DIR}/../platform" abox_platform_build)
+set(ABOX_PLATFORM_ROOT "${CMAKE_SOURCE_DIR}/../platform" CACHE PATH "ABox platform source root")
+add_subdirectory("${ABOX_PLATFORM_ROOT}" abox_platform_build)
 
 set(TOP_WING_CAN_BUS "2" CACHE STRING "Top flying wing CAN port (1 or 2)")
 if(NOT TOP_WING_CAN_BUS MATCHES "^[12]$")
@@ -53,6 +54,11 @@ enable_language(C ASM)
 
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
+set(ENROLL_ORIGIN "" CACHE STRING "Optional HTTPS origin for isolated enrollment")
+if(ENROLL_ORIGIN)
+    set_property(SOURCE Core/User/Src/wing_enrollment.c APPEND PROPERTY COMPILE_DEFINITIONS
+        ENROLL_ORIGIN="${ENROLL_ORIGIN}")
+endif()
 set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
     "${CMAKE_SOURCE_DIR}/STM32F105xx_FLASH.ld"
 )
@@ -94,7 +100,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Core/User/Inc
-    "${CMAKE_SOURCE_DIR}/../platform/targets/stm32f105_ec800_v1/include"
+    "${ABOX_PLATFORM_ROOT}/targets/stm32f105_ec800_v1/include"
 )
 
 # Add project symbols (macros)
@@ -146,7 +152,7 @@ else()
         message(FATAL_ERROR "V2 STM32 App version must end in -st")
     endif()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/User/Src/abox_product_port.c
-        "${CMAKE_SOURCE_DIR}/../platform/targets/stm32f105_ec800_v1/enrollment_identity_stm32f105.c")
+        "${ABOX_PLATFORM_ROOT}/targets/stm32f105_ec800_v1/enrollment_identity_stm32f105.c")
     target_link_libraries(${CMAKE_PROJECT_NAME} stm32cubemx)
     abox_platform_attach(${CMAKE_PROJECT_NAME})
     abox_platform_attach_boot_v2_app(${CMAKE_PROJECT_NAME})

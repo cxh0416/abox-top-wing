@@ -108,7 +108,7 @@ def can_metadata(app: bytes) -> dict:
 
 def create_variant(stage: Path, board: str, app: Path, version: str, sources: dict, toolchain: str) -> None:
     suffix, _, mcu, boot_version, _ = BOARDS[board]
-    require(version.endswith("-" + suffix), "board version suffix mismatch")
+    require(version.endswith(("-" + board, "-" + suffix)), "board version suffix mismatch")
     folder = stage / board
     folder.mkdir()
     boot = boot_file(board).read_bytes()
@@ -173,7 +173,7 @@ def validate_variant(folder: Path, board: str, candidate: bool) -> dict:
     release = json.loads((folder / "release.manifest.json").read_text(encoding="utf-8"))
     suffix, _, mcu, boot_version, boot_hash = BOARDS[board]
     version = manifest["firmware_version"]
-    require(re.fullmatch(r"top-flying-wing-\d+\.\d+\.\d+-" + suffix, version) is not None and len(version) < 32,
+    require(re.fullmatch(rf"top-flying-wing-\d+\.\d+\.\d+-({board}|{suffix})", version) is not None and len(version) < 32,
             f"{board} version invalid")
     require(manifest["product"] == release["product"] == "top_flying_wing" and
             release["version"] == version and manifest["hardware_target"] == release["hardware_target"] == board and
@@ -241,7 +241,9 @@ def validate_pair(stage: Path, candidate: bool) -> dict:
     require(stage.is_dir() and {p.name for p in stage.iterdir()} == {"v1", "v2"}, "pair must contain exactly v1 and v2")
     v1 = validate_variant(stage / "v1", "v1", candidate)
     v2 = validate_variant(stage / "v2", "v2", candidate)
-    require(v1["firmware_version"][:-3] == v2["firmware_version"][:-3], "pair versions differ")
+    v1_version, v2_version = v1["firmware_version"], v2["firmware_version"]
+    require(v1_version[:-3] == v2_version[:-3] and
+            v1_version.endswith("-v1") == v2_version.endswith("-v2"), "pair versions differ")
     for key in ("product_commit", "platform_commit", "product_dirty", "platform_dirty", "toolchain"):
         require(v1[key] == v2[key], f"pair source metadata differs: {key}")
     return {"v1": v1, "v2": v2}
@@ -287,14 +289,14 @@ def publish_pair(stage: Path, sources: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="V2 version ending in -st; the V1 suffix is -gd")
+    parser.add_argument("--version", required=True, help="V2 version ending in -v2, or -st for a transition pair")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--candidate", type=Path, help="new output directory inside the product root, outside dist")
     destination.add_argument("--formal", action="store_true", help="require clean committed sources and replace dist as a pair")
     parser.add_argument("--product-base", help="candidate snapshot base commit, if known")
     parser.add_argument("--platform-base", help="candidate platform snapshot commit, if known")
     args = parser.parse_args()
-    require(re.fullmatch(r"top-flying-wing-\d+\.\d+\.\d+-st", args.version) is not None and len(args.version) < 32,
+    require(re.fullmatch(r"top-flying-wing-\d+\.\d+\.\d+-(v2|st)", args.version) is not None and len(args.version) < 32,
             "invalid V2 version")
     if args.formal:
         require(not args.product_base and not args.platform_base, "snapshot labels are only valid for candidates")
@@ -316,7 +318,7 @@ def main() -> None:
     require(not build_run.exists(), "build directory already exists")
     try:
         for board, (suffix, _, _, _, _) in BOARDS.items():
-            version = args.version[:-3] + "-" + suffix
+            version = args.version[:-3] + "-" + (suffix if args.version.endswith("-st") else board)
             build = shared._inside(ROOT, build_run / board)
             subprocess.run(["cmake", "-S", str(ROOT / "app"), "-B", str(build), "-G", "Ninja",
                             "-DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake", "-DCMAKE_BUILD_TYPE=Release",

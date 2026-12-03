@@ -77,7 +77,8 @@ static uint8_t version_matches(const char *version, uint8_t gd32)
   while (*p>='0' && *p<='9') ++p;
   if (part<2U && *p++!='.') return 0U;
  }
- return gd32 ? !strcmp(p,"-gd") : (!*p || !strcmp(p,"-st"));
+ return gd32 ? (!strcmp(p, "-v1") || !strcmp(p, "-gd")) :
+               (!*p || !strcmp(p, "-v2") || !strcmp(p, "-st"));
 }
 static uint8_t descriptor_matches(const ABoxBootV2Descriptor *descriptor, uint8_t gd32)
 {

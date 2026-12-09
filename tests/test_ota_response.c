@@ -6,6 +6,7 @@
 
 #include "app_log.h"
 #include "abox_boot_v2.h"
+#include "abox_mqtt_device_ca.h"
 #include "board_config.h"
 #include "boot_state.h"
 #include "cJSON.h"
@@ -17,6 +18,7 @@
 
 static uint32_t fake_tick;
 static BoardConfigStore_t info_config;
+static unsigned mqtt_trial_scheduled;
 static uint8_t maximal_info;
 static uint8_t mqtt_ready;
 static uint8_t ota_ready = 1U;
@@ -130,8 +132,11 @@ uint16_t MQTT_App_MqttTrialReply(const char* id,const char* vid,const char* host
 uint8_t MQTT_App_ScheduleMqttConfigTrial(const char* request_id, const char* vid, const char* host, uint16_t port,
                                          const char* username, const char* password, uint8_t tls_enabled)
 {
-    (void)request_id; (void)tls_enabled; (void)vid; (void)host; (void)port; (void)username; (void)password;
-    return 0U;
+    assert(!strcmp(request_id, "ca-rename") && tls_enabled);
+    assert(!strcmp(vid, "TFW-NEW") && !strcmp(host, info_config.mqtt_host) && port == info_config.mqtt_port);
+    assert(!strcmp(username, info_config.mqtt_username) && !strcmp(password, info_config.mqtt_password));
+    ++mqtt_trial_scheduled;
+    return 1U;
 }
 uint8_t WingController_AutoResetActive(void) { return 0U; }
 const WingSnapshot* WingController_GetSnapshot(void)
@@ -184,8 +189,54 @@ static int response_code(void)
     return value;
 }
 
+static void test_device_ca_vid_request(void)
+{
+    static const struct {
+        const char *host;
+        uint16_t port;
+        const char *username;
+        const char *password;
+        int code;
+    } cases[] = {
+        {ABOX_MQTT_DEVICE_PRIMARY_HOST, ABOX_MQTT_DEVICE_PORT, "fixture-user", "fixture-pass", 202},
+        {ABOX_MQTT_DEVICE_HOST, ABOX_MQTT_DEVICE_PORT, "fixture-user", "fixture-pass", 4001},
+        {ABOX_MQTT_DEVICE_PRIMARY_HOST, ABOX_MQTT_DEVICE_PORT + 1U, "fixture-user", "fixture-pass", 4001},
+        {ABOX_MQTT_DEVICE_PRIMARY_HOST, ABOX_MQTT_DEVICE_PORT, "other-user", "fixture-pass", 4001},
+        {ABOX_MQTT_DEVICE_PRIMARY_HOST, ABOX_MQTT_DEVICE_PORT, "fixture-user", "other-pass", 4001},
+    };
+
+    strcpy(info_config.vid, "TFW-OLD");
+    strcpy(info_config.mqtt_host, ABOX_MQTT_DEVICE_PRIMARY_HOST);
+    info_config.mqtt_port = ABOX_MQTT_DEVICE_PORT;
+    info_config.flags = BOARD_CONFIG_FLAG_MQTT_TLS;
+    strcpy(info_config.mqtt_username, "fixture-user");
+    strcpy(info_config.mqtt_password, "fixture-pass");
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        MQTT_App_ResetResponseState();
+        cJSON* params = cJSON_CreateObject();
+        assert(params);
+        cJSON_AddStringToObject(params, "action", "set_mqtt");
+        cJSON_AddStringToObject(params, "mqttCaProfile", ABOX_MQTT_DEVICE_CA_PROFILE);
+        cJSON_AddBoolToObject(params, "tlsEnabled", 1);
+        cJSON_AddNumberToObject(params, "tlsProfileId", 0);
+        cJSON_AddStringToObject(params, "vid", "TFW-NEW");
+        cJSON_AddStringToObject(params, "host", cases[i].host);
+        cJSON_AddNumberToObject(params, "port", cases[i].port);
+        cJSON_AddStringToObject(params, "username", cases[i].username);
+        cJSON_AddStringToObject(params, "password", cases[i].password);
+        MQTT_App_TestHandleConfig("ca-rename", params);
+        cJSON_Delete(params);
+        assert(response_code() == cases[i].code);
+        assert(mqtt_trial_scheduled == 1U);
+        assert(!strcmp(info_config.vid, "TFW-OLD"));
+    }
+    memset(&info_config, 0, sizeof(info_config));
+}
+
 int main(void)
 {
+    test_device_ca_vid_request();
     MQTT_App_ResetResponseState();
     cJSON* info_params=cJSON_CreateObject(); cJSON_AddStringToObject(info_params,"action","get_info");
     char long_request[65]; memset(long_request,'r',64); long_request[64]=0;

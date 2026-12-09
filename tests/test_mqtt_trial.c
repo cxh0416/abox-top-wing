@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include "abox_mqtt_device_ca.h"
 #include "mqtt_app_int.h"
 #include "mqtt_core.h"
 #include "board_config.h"
@@ -24,7 +25,7 @@ const BoardConfigStore_t* BoardConfig_Get(void) { return &saved; }
 uint8_t BoardConfig_Save(const BoardConfigStore_t* next)
 {
     ++writes; flash=*next; /* A failed write may already have changed Flash. */
-    if ((!strcmp(next->mqtt_host,"tls.example") && fail_candidate) ||
+    if ((fail_candidate && (!strcmp(next->mqtt_host,"tls.example") || !strcmp(next->vid,"ca-new"))) ||
         (!strcmp(next->mqtt_host,"old.example") && fail_restore)) return 0U;
     saved=*next; ++commits; return 1U;
 }
@@ -79,6 +80,48 @@ static void schedule(const char* id)
     connected=1;step(1);assert(!commits);
     ready=1;step(2);assert(!commits); /* subscribed, now waiting for candidate heartbeat */
 }
+static void test_device_ca_vid_trial(int fail_write)
+{
+    const char *id = fail_write ? "ca-rename-restore" : "ca-rename-save";
+    const char *host = ABOX_MQTT_DEVICE_PRIMARY_HOST;
+    defaults();
+    strcpy(saved.mqtt_host, host);
+    saved.mqtt_port = ABOX_MQTT_DEVICE_PORT;
+    flash = saved;
+    BoardConfigStore_t expected = saved;
+
+    assert(MQTT_App_ScheduleMqttConfigTrial(id, "ca-new", host, ABOX_MQTT_DEVICE_PORT,
+                                           "user", "secret", 1U));
+    assert(MQTT_App_MqttTrialReply(id, "ca-new", host, ABOX_MQTT_DEVICE_PORT, "user", "secret") == 202U);
+    step(1);
+    assert(!applies && !writes && !strcmp(g_mqtt_app_device_id, "old"));
+    MQTT_App_ResponseConfirmed(id, 202U);
+    step(2);
+    assert(applies == 1U && !strcmp(applied_host, host) && !strcmp(g_mqtt_app_device_id, "ca-new"));
+    assert(!strcmp(g_mqtt_app_heartbeat_topic, "/zxwl/abox/ca-new/heartbeat"));
+    connected = ready = 1U;
+    step(3);
+    assert(!writes && !memcmp(&flash, &expected, sizeof(expected)));
+
+    fail_candidate = fail_write;
+    ++g_mqtt_app_last_hb_ok_tick;
+    step(fail_write ? 3U : 2U);
+    if (fail_write) {
+        assert(writes == 2U && applies == 2U && !result_code);
+        assert(!strcmp(g_mqtt_app_device_id, "old") && !strcmp(applied_host, host));
+        assert(!strcmp(g_mqtt_app_heartbeat_topic, "/zxwl/abox/old/heartbeat"));
+        connected = ready = 1U;
+        step(1);
+    } else {
+        assert(writes == 1U && !strcmp(g_mqtt_app_device_id, "ca-new"));
+        strcpy(expected.vid, "ca-new");
+    }
+    assert(!memcmp(&flash, &expected, sizeof(expected)) && !memcmp(&saved, &expected, sizeof(expected)));
+    assert(result_code == (fail_write ? 500U : 200U) && !MQTT_App_IsMqttConfigTrialActive());
+    assert(MQTT_App_MqttTrialReply(id, "ca-new", host, ABOX_MQTT_DEVICE_PORT, "user", "secret") == result_code);
+    assert(MQTT_App_MqttTrialReply(id, "old", host, ABOX_MQTT_DEVICE_PORT, "user", "secret") == 4006U);
+}
+
 int main(void)
 {
     defaults();
@@ -107,6 +150,9 @@ int main(void)
 
     defaults();assert(MQTT_App_ScheduleMqttConfigTrial("lost-response","old","tls.example",8883U,"user","secret",1U));
     tick+=8000U;step(1);assert(!applies && !writes && !result_code && !MQTT_App_IsMqttConfigTrialActive());
+
+    test_device_ca_vid_trial(0);
+    test_device_ca_vid_trial(1);
 
     defaults();schedule("restore-failed");fail_candidate=fail_restore=1;g_mqtt_app_last_hb_ok_tick++;step(4);
     assert(writes==2U && !result_code && MQTT_App_IsMqttConfigTrialActive());

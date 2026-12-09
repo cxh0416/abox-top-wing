@@ -301,9 +301,15 @@ static void handle_internal_config(const char* request_id, cJSON* params)
         if (cJSON_GetObjectItemCaseSensitive(params, "mqttCaProfile")) {
             const BoardConfigStore_t *saved = BoardConfig_Get();
             valid = BoardConfig_HasMqttCredentials() &&
-                    ABoxCloudInternalV2_DeviceCaCandidate(params, &candidate) &&
-                    ABoxCloudInternalV2_BindDeviceCaIdentity(&candidate, saved->vid,
-                                                             saved->mqtt_username, saved->mqtt_password);
+                    ABoxCloudInternalV2_DeviceCaCandidate(params, &candidate);
+            if (valid) {
+                const char *vid = saved->vid;
+                if (candidate.vid && *candidate.vid && saved->mqtt_port == candidate.port &&
+                    strcmp(saved->mqtt_host, candidate.host) == 0)
+                    vid = candidate.vid;
+                valid = ABoxCloudInternalV2_BindDeviceCaIdentity(&candidate, vid,
+                                                                saved->mqtt_username, saved->mqtt_password);
+            }
         } else {
             valid = ABoxCloudInternalV2_MqttTlsCandidate(params, &candidate);
         }

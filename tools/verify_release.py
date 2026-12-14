@@ -41,8 +41,8 @@ def verify(directory, expected_version=None):
     manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
     release = json.loads((directory / 'release.manifest.json').read_text(encoding='utf-8'))
     version = manifest['firmware_version']
-    require(re.fullmatch(r'top-flying-wing-\d+\.\d+\.\d+(?:-st)?', version),
-            'A formal STM32 release requires a product version with an optional -st suffix')
+    require(len(version) <= 31 and re.fullmatch(r'top-flying-wing-[0-9]+\.[0-9]+\.[0-9]+(?:-zt-(?:v2|st)|-st)?', version),
+            'Expected a Zhongtian STM32 version or a legacy STM32 release')
     if expected_version is not None:
         require(version == expected_version, 'Unexpected release version')
     require(manifest['product'] == release['product'] == 'top_flying_wing', 'Product mismatch')

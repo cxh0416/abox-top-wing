@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "app_log.h"
+#include "app_version.h"
 #include "abox_boot_v2.h"
 #include "abox_mqtt_device_ca.h"
 #include "board_config.h"
@@ -124,7 +125,7 @@ uint8_t BootState_Load(BootStateRecord_t* state) { (void)state; return 0U; }
 int ABoxBootV2_DescriptorRead(ABoxBootV2Descriptor* descriptor) { if (maximal_info) { memset(descriptor,0,sizeof(*descriptor)); memset(descriptor->build_version,'b',sizeof(descriptor->build_version)-1); return 1; } return 0; }
 int ABoxBootV2_DescriptorValid(const ABoxBootV2Descriptor* descriptor) { (void)descriptor; return maximal_info; }
 const char* ABoxBootV2App_StableSeedSource(void) { return maximal_info ? "immutable_revision" : "none"; }
-const char* TopFlyingWing_AppFwVersion(void) { return "top-flying-wing-1.0.9"; }
+const char* TopFlyingWing_AppFwVersion(void) { return TOP_FLYING_WING_APP_FW_VERSION; }
 const char* OtaService_Phase(void) { return "IDLE"; }
 uint16_t MQTT_App_MqttTrialReply(const char* id,const char* vid,const char* host,
     uint16_t port,const char* user,const char* password)
@@ -167,8 +168,9 @@ static cJSON* ota_params(void)
     cJSON* params = cJSON_CreateObject();
     assert(params);
     cJSON_AddStringToObject(params, "url",
-        "https://ota.zxwl.ntiov.com:20443/fw-revisions/top_flying_wing/top-flying-wing-1.0.9/top_flying_wing_app.bin");
-    cJSON_AddStringToObject(params, "version", "top-flying-wing-1.0.9");
+        "https://fw.abox.ntiov.com:20443/fw-revisions/top_flying_wing/"
+        TOP_FLYING_WING_APP_FW_VERSION "/top_flying_wing_app.bin");
+    cJSON_AddStringToObject(params, "version", TOP_FLYING_WING_APP_FW_VERSION);
     cJSON_AddNumberToObject(params, "size", 1234);
     cJSON_AddStringToObject(params, "crc32", "1234ABCD");
     return params;
@@ -239,6 +241,14 @@ int main(void)
     test_device_ca_vid_request();
     MQTT_App_ResetResponseState();
     cJSON* info_params=cJSON_CreateObject(); cJSON_AddStringToObject(info_params,"action","get_info");
+    MQTT_App_TestHandleConfig("info",info_params);
+    assert(response_code()==200U);
+    cJSON* normal=cJSON_Parse(g_mqtt_app_resp_payload);
+    cJSON* result=cJSON_GetObjectItem(cJSON_GetObjectItem(normal,"data"),"result");
+    assert(!strcmp(cJSON_GetObjectItem(result,"product")->valuestring,"top_flying_wing"));
+    assert(!strcmp(cJSON_GetObjectItem(result,"otaCaProfile")->valuestring,"device-ota-rsa-v1"));
+    cJSON_Delete(normal);
+    MQTT_App_ResetResponseState();
     char long_request[65]; memset(long_request,'r',64); long_request[64]=0;
     memset(info_config.vid,'V',sizeof(info_config.vid)-1);
     memset(info_config.mqtt_host,'a',sizeof(info_config.mqtt_host)-1);
@@ -246,10 +256,14 @@ int main(void)
     maximal_info=1;
     MQTT_App_TestHandleConfig(long_request,info_params); cJSON_Delete(info_params);
     printf("get_info length=%u code=%u\n",(unsigned)strlen(g_mqtt_app_resp_payload),(unsigned)g_mqtt_app_resp_code);
-    assert(response_code()==200U);
+    assert(response_code()==200U && strlen(g_mqtt_app_resp_payload)<=1024U);
     cJSON* info_root=cJSON_Parse(g_mqtt_app_resp_payload);
+    cJSON* data=cJSON_GetObjectItem(info_root,"data");
+    assert(!strcmp(cJSON_GetObjectItem(data,"product")->valuestring,"top_flying_wing"));
+    assert(!strcmp(cJSON_GetObjectItem(data,"requestId")->valuestring,long_request));
     cJSON* info=cJSON_GetObjectItem(cJSON_GetObjectItem(info_root,"data"),"result");
     assert(cJSON_IsBool(cJSON_GetObjectItem(info,"mqttTlsActive")));
+    assert(!strcmp(cJSON_GetObjectItem(info,"otaCaProfile")->valuestring,"device-ota-rsa-v1"));
     assert(cJSON_GetObjectItem(cJSON_GetObjectItem(info,"maintenanceProtocols"),"mqttConfigTransaction")->valueint==1);
     cJSON_Delete(info_root);
     MQTT_App_ResetResponseState();
@@ -262,6 +276,8 @@ int main(void)
     info_root=cJSON_Parse(g_mqtt_app_resp_payload);
     info=cJSON_GetObjectItem(cJSON_GetObjectItem(info_root,"data"),"result");
     assert(!strcmp(cJSON_GetObjectItem(info,"mqttCaProfile")->valuestring,"broker-rsa-v1"));
+    assert(!strcmp(cJSON_GetObjectItem(info,"mqttDeviceCaHost")->valuestring,"mqtt.abox.ntiov.com"));
+    assert(cJSON_GetObjectItem(cJSON_GetObjectItem(info,"maintenanceProtocols"),"mqttConfigTransaction")->valueint==1);
     assert(cJSON_IsString(cJSON_GetObjectItem(info,"mqttUsername")));
     cJSON_Delete(info_root); maximal_info=0;
 

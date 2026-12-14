@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "wing_enrollment.h"
+#include "app_version.h"
 #include "abox_enrollment_service.h"
 #include "abox_enrollment_identity.h"
 #include "abox_stm32f105_ec800_identity.h"
@@ -37,7 +38,7 @@ void MQTT_Core_SetPaused(uint8_t value) { (void)value; }
 void MQTT_Core_RequestIccid(void) {}
 uint8_t MQTT_Core_IsIccidValid(void) { return 1; }
 const char* MQTT_Core_GetIccid(void) { return "89860000000000000000"; }
-const char* TopFlyingWing_AppFwVersion(void) { return "top-flying-wing-1.1.0"; }
+const char* TopFlyingWing_AppFwVersion(void) { return TOP_FLYING_WING_APP_FW_VERSION; }
 int ABoxStm32F105Ec800Identity_Build(ABoxEnrollmentIdentity* out,ABoxEnrollmentIdentityStorage* storage,
     const char* iccid,const char* id,uint8_t assigned,const char* prefix,const char* hardware,const char* app)
 { return ABoxEnrollmentIdentity_Build(out,storage,1,2,3,iccid,id,assigned,prefix,hardware,"abox-boot-2.3.0",app); }
@@ -84,10 +85,12 @@ int main(int argc, char** argv)
         return 0;
     }
     boot();assert(!strncmp(WingEnrollment_DeviceId(),"TFW-",4));
-    for(unsigned i=0;i<8;++i)step();assert(!applied && !commits);
+    for(unsigned i=0;i<8;++i)step();
+    assert(!applied && !commits);
     approve();step();assert(applied==1 && !commits);
     connected=1;step();subscribed=1;step();step();
-    for(unsigned i=0;i<8;++i)step();assert(!commits);
+    for(unsigned i=0;i<8;++i)step();
+    assert(!commits);
     g_mqtt_app_last_hb_ok_tick=++tick;step();step();assert(saved && commits==1);
     assert(WingEnrollment_TestService()->enrollment.state==ABOX_ENROLLMENT_COMPLETE);
     assert(!strcmp(WingEnrollment_DeviceId(),"TFW-APPROVED"));
@@ -105,6 +108,14 @@ int main(int argc, char** argv)
     step();
     assert(WingEnrollment_MqttCaReady() && !s->http.ca_verified);
     assert(!strcmp(s->http.ca_file, "UFS:enrollment_ca_v1.pem"));
+    /* No credentials. Inspect the POST after both UFS CA checks. */
+    saved = 0U;
+    s->http.ca_verified = 1U;
+    step();
+    assert(ABoxEnrollmentService_State(s) == ABOX_ENROLLMENT_HTTP);
+    assert(!strcmp(s->http.url, "https://enroll.abox.ntiov.com:20443/api/v1/enroll/abox/requests"));
+    assert(strstr(s->http.body, "\"mqttDeviceCaHost\":\"mqtt.abox.ntiov.com\""));
+    assert(strstr(s->http.body, "\"mqttCaProfile\":\"broker-rsa-v1\""));
     WingEnrollment_AfterModemReset();
     assert(!WingEnrollment_MqttCaReady());
     assert(!strcmp(s->http.ca_file, "UFS:broker_isrg_x1.pem"));

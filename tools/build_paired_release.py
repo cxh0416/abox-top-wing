@@ -19,6 +19,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / "platform"
+DEFAULT_VERSION = "top-flying-wing-1.1.36-zt-v2"
 BOARDS = {
     "v1": ("gd", "gd32f105_abox_boot", "GD32F105RCT6", "abox-boot-2.3.0-gd",
            "3eb4df8bda5c8a99c338dfe93a289acd43a4b94bf432b5785ec10ea90340f237"),
@@ -34,6 +35,12 @@ APP_OFFSET, APP_MAX, STATE_OFFSET, FULL_SIZE = 0x8000, 0x36000, 0x3E800, 0x3F800
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+def valid_version(version: str, board: str) -> bool:
+    legacy = BOARDS[board][0]
+    # Only transition images may omit the project tag.
+    pattern = rf"top-flying-wing-[0-9]+\.[0-9]+\.[0-9]+-(?:zt-(?:{board}|{legacy})|{legacy})"
+    return len(version) <= 31 and re.fullmatch(pattern, version) is not None
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -107,8 +114,8 @@ def can_metadata(app: bytes) -> dict:
             "idle_status_poll_enabled": polling}
 
 def create_variant(stage: Path, board: str, app: Path, version: str, sources: dict, toolchain: str) -> None:
-    suffix, _, mcu, boot_version, _ = BOARDS[board]
-    require(version.endswith(("-" + board, "-" + suffix)), "board version suffix mismatch")
+    _, _, mcu, boot_version, _ = BOARDS[board]
+    require(valid_version(version, board), f"{board} version invalid")
     folder = stage / board
     folder.mkdir()
     boot = boot_file(board).read_bytes()
@@ -171,10 +178,9 @@ def validate_variant(folder: Path, board: str, candidate: bool) -> dict:
     require(all(p.is_file() and not p.is_symlink() for p in folder.iterdir()), "invalid package entry")
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     release = json.loads((folder / "release.manifest.json").read_text(encoding="utf-8"))
-    suffix, _, mcu, boot_version, boot_hash = BOARDS[board]
+    _, _, mcu, boot_version, boot_hash = BOARDS[board]
     version = manifest["firmware_version"]
-    require(re.fullmatch(rf"top-flying-wing-\d+\.\d+\.\d+-({board}|{suffix})", version) is not None and len(version) < 32,
-            f"{board} version invalid")
+    require(valid_version(version, board), f"{board} version invalid")
     require(manifest["product"] == release["product"] == "top_flying_wing" and
             release["version"] == version and manifest["hardware_target"] == release["hardware_target"] == board and
             manifest["mcu"] == mcu and manifest["boot_version"] == release["boot_version"] == boot_version,
@@ -289,15 +295,14 @@ def publish_pair(stage: Path, sources: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="V2 version ending in -v2, or -st for a transition pair")
+    parser.add_argument("--version", default=DEFAULT_VERSION, help="V2 version (-zt-v2, -zt-st or transition -st)")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--candidate", type=Path, help="new output directory inside the product root, outside dist")
     destination.add_argument("--formal", action="store_true", help="require clean committed sources and replace dist as a pair")
     parser.add_argument("--product-base", help="candidate snapshot base commit, if known")
     parser.add_argument("--platform-base", help="candidate platform snapshot commit, if known")
     args = parser.parse_args()
-    require(re.fullmatch(r"top-flying-wing-\d+\.\d+\.\d+-(v2|st)", args.version) is not None and len(args.version) < 32,
-            "invalid V2 version")
+    require(valid_version(args.version, "v2"), "invalid V2 version")
     if args.formal:
         require(not args.product_base and not args.platform_base, "snapshot labels are only valid for candidates")
         sources = formal_sources()

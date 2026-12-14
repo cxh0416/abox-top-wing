@@ -47,9 +47,11 @@ def main() -> None:
             ('#define ABOX_BOOT_DESCRIPTOR_VERSION "abox-boot-2.3.0"' in descriptor and
              '.build_version=ABOX_BOOT_DESCRIPTOR_VERSION' in descriptor))
     assert "ABoxBootV2App_Init" in app_core
-    assert 'c.ota_origin="https://ota.zxwl.ntiov.com:20443"' in app_core
-    assert 'c.revision_product="top_flying_wing"' in app_core
-    assert 'c.artifact_name="top_flying_wing_app.bin"' in app_core
+    assert "ABOX_BOOT_V2_DEVICE_OTA_ORIGIN" in app_core
+    assert "ABOX_BOOT_V2_DEVICE_OTA_CA_FILE" in app_core
+    assert "g_device_ota_ca_pem" in app_core
+    assert 'c.revision_product = "top_flying_wing";' in app_core
+    assert 'c.artifact_name = "top_flying_wing_app.bin";' in app_core
     assert "g_ota_transfer_buffer" in app_core
     assert "p.transfer_buffer=g_ota_transfer_buffer" in app_core
     assert "g_mqtt_rx_pending_payload" not in app_core
@@ -62,6 +64,7 @@ def main() -> None:
     assert '"bootFeatures"' in info
     assert '"otaScheme", "boot_v2_ufs"' in info
     assert '"otaDownloader", "app"' in info
+    assert '"otaCaProfile", ABOX_BOOT_V2_DEVICE_OTA_CA_PROFILE' in info
     assert '"stableSeedSource", ABoxBootV2App_StableSeedSource()' in info
     assert '"otaBootstrapNeedsRevision", 0' in info
     assert '"ABOX_STABLE_SEED_SOURCE=" ABOX_BOOT_V2_STABLE_SEED_SOURCE' in read(ROOT / "platform/components/boot_v2/src/abox_boot_v2_app.c")

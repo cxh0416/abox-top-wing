@@ -34,7 +34,7 @@ static char response[1025] __attribute__((section(".ota_work"), aligned(4)));
 static char request_id[48], poll_token[64];
 static uint32_t proof_heartbeat;
 #ifndef ENROLL_ORIGIN
-#define ENROLL_ORIGIN "https://zxwl.ntiov.com:20444"
+#define ENROLL_ORIGIN ABOX_ENROLLMENT_DEFAULT_ORIGIN
 #endif
 
 static const char enrollment_ca_file[] = "UFS:enrollment_ca_v1.pem";

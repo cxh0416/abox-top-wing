@@ -1,8 +1,8 @@
 [CmdletBinding()]
-param([string] $FirmwareVersion = 'top-flying-wing-1.1.17-v1')
+param([string] $FirmwareVersion = 'top-flying-wing-1.1.36-zt-v1')
 $ErrorActionPreference = 'Stop'
-if ($FirmwareVersion -notmatch '^top-flying-wing-[0-9]+\.[0-9]+\.[0-9]+-(v1|gd)$') {
-    throw 'Candidate version must end in -v1 or the legacy -gd.'
+if ($FirmwareVersion -cnotmatch '^top-flying-wing-[0-9]+\.[0-9]+\.[0-9]+-(zt-(v1|gd)|gd)$') {
+    throw 'Expected -zt-v1, -zt-gd or a transition -gd version.'
 }
 $output = 'build/candidate-pair-' + [Guid]::NewGuid().ToString('N')
 $v2Version = if ($FirmwareVersion.EndsWith('-gd')) { $FirmwareVersion -replace '-gd$', '-st' }

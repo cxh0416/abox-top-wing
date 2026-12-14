@@ -179,11 +179,20 @@ static void build_response(ResponseTopic topic, const char* request_id, uint16_t
     cJSON_AddStringToObject(data, "product", PRODUCT_ID);
     cJSON_AddStringToObject(data, "requestId", request_id ? request_id : "");
     cJSON_AddNumberToObject(data, "code", code);
-    cJSON_AddStringToObject(data, "msg", message_for_code(code));
+    cJSON* message = cJSON_AddStringToObject(data, "msg", message_for_code(code));
+    cJSON* info = result;
     if (result) { cJSON_AddItemToObject(data, "result", result); result = 0; }
     else cJSON_AddNullToObject(data, "result");
     cJSON_AddItemToObject(root, "data", data); data = 0;
-    if (!cJSON_PrintPreallocated(root, output, sizeof(output), 0) || strlen(output) > 1024U)
+    int fits = cJSON_PrintPreallocated(root, output, sizeof(output), 0) && strlen(output) <= 1024U;
+    if (!fits && topic == RESP_INTERNAL_CONFIG && code == 200U && cJSON_HasObjectItem(info, "otaCaProfile"))
+    {
+        /* Keep data.product and all maintenance fields when long identifiers fill the packet. */
+        cJSON_DeleteItemFromObjectCaseSensitive(info, "product");
+        cJSON_SetValuestring(message, "OK");
+        fits = cJSON_PrintPreallocated(root, output, sizeof(output), 0) && strlen(output) <= 1024U;
+    }
+    if (!fits)
     {
             snprintf(output, sizeof(output),
                      "{\"version\":\"2.0\",\"timestamp\":0,\"data\":{\"product\":\"%s\",\"requestId\":\"%s\",\"code\":500,\"msg\":\"response too large\",\"result\":null}}",
@@ -246,6 +255,7 @@ static cJSON* device_info(const cJSON* params)
     cJSON_AddNumberToObject(obj, "bootFeatures", descriptor_valid ? descriptor.feature_flags : 0U);
     cJSON_AddStringToObject(obj, "otaScheme", "boot_v2_ufs");
     cJSON_AddStringToObject(obj, "otaDownloader", "app");
+    cJSON_AddStringToObject(obj, "otaCaProfile", ABOX_BOOT_V2_DEVICE_OTA_CA_PROFILE);
     cJSON_AddStringToObject(obj, "stableSeedSource", ABoxBootV2App_StableSeedSource());
     cJSON_AddBoolToObject(obj, "otaBootstrapNeedsRevision", 0);
     cJSON_AddStringToObject(obj, "otaState", boot_state_name(have_state ? state.state : BOOT_STATE_NORMAL));

@@ -51,6 +51,23 @@ class PairReleaseTest(unittest.TestCase):
                       pair.sha((folder / "TopFlyingWing_Full.bin").read_bytes()), text)
         readme.write_text(text, encoding="utf-8", newline="\n")
 
+    def test_project_versions_and_legacy_transition(self):
+        self.assertTrue(pair.DEFAULT_VERSION.endswith("-lj-v2"))
+        self.assertTrue(pair.valid_version(pair.DEFAULT_VERSION, "v2"))
+        for name in ("app/Core/User/Inc/app_version.h", "tools/build_release.ps1"):
+            self.assertIn(pair.DEFAULT_VERSION, (ROOT / name).read_text(encoding="utf-8"))
+        self.assertIn(pair.DEFAULT_VERSION[:-2] + "v1",
+                      (ROOT / "tools/build_gd_candidate.ps1").read_text(encoding="utf-8"))
+        for board, alias in (("v1", "gd"), ("v2", "st")):
+            prefix = "top-flying-wing-1.2.3-"
+            self.assertTrue(pair.valid_version(prefix + alias, board))
+            self.assertFalse(pair.valid_version(prefix + board, board))
+            for suffix in (board, alias):
+                self.assertTrue(pair.valid_version(prefix + "lj-" + suffix, board))
+                self.assertFalse(pair.valid_version(prefix + "zt-" + suffix, board))
+                self.assertFalse(pair.valid_version("top-flying-wing-1.2.123456-lj-" + suffix, board))
+        self.assertFalse(pair.valid_version(pair.DEFAULT_VERSION, "v1"))
+
     def test_candidate_pair_and_formal_gate(self):
         pair.validate_pair(self.stage, True)
         with self.assertRaises(ValueError):

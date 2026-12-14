@@ -2,7 +2,7 @@
 #include <string.h>
 #include "abox_boot_v2.h"
 #include "abox_boot_v2_app.h"
-#include "abox_boot_v2_ca_pem.h"
+#include "abox_boot_v2_device_ota_ca_pem.h"
 #include "app_log.h"
 #include "app_version.h"
 #include "board_config.h"
@@ -70,15 +70,17 @@ static uint8_t version_matches(const char *version, uint8_t gd32)
 {
  static const char prefix[] = "top-flying-wing-";
  const char *p = version;
- if (!p || strncmp(p, prefix, sizeof(prefix)-1U)) return 0U;
+ if (!p || strnlen(p, ABOX_BOOT_V2_APP_VERSION_SIZE) >= ABOX_BOOT_V2_APP_VERSION_SIZE ||
+     strncmp(p, prefix, sizeof(prefix)-1U)) return 0U;
  p += sizeof(prefix)-1U;
  for (unsigned part=0; part<3U; ++part) {
   if (*p<'0' || *p>'9') return 0U;
   while (*p>='0' && *p<='9') ++p;
   if (part<2U && *p++!='.') return 0U;
  }
- return gd32 ? (!strcmp(p, "-v1") || !strcmp(p, "-gd")) :
-               (!*p || !strcmp(p, "-v2") || !strcmp(p, "-st"));
+ /* The untagged transition image already enforces the project on its next OTA. */
+ return gd32 ? (!strcmp(p, "-lj-v1") || !strcmp(p, "-lj-gd")) :
+               (!strcmp(p, "-lj-v2") || !strcmp(p, "-lj-st"));
 }
 static uint8_t descriptor_matches(const ABoxBootV2Descriptor *descriptor, uint8_t gd32)
 {
@@ -108,7 +110,18 @@ void OtaService_Init(Ec800AtCore_t *at)
 {
  static ABoxBootV2AppPort p;static ABoxBootV2AppConfig c;extern uint8_t __app_image_end;
  memset(&g_adapter,0,sizeof(g_adapter));g_adapter.at=at;memset(&p,0,sizeof(p));p.context=&g_adapter;p.tick_ms=tick;p.submit=submit;p.send_payload=send;p.begin_raw_read=raw;p.has_pending=pending;p.is_active=active;p.cancel=cancel;p.register_events=events;p.mqtt_pause=pause;p.log=logline;p.transfer_buffer=g_ota_transfer_buffer;p.transfer_buffer_size=sizeof(g_ota_transfer_buffer);p.rx_overflow_count=overflow;
- memset(&c,0,sizeof(c));c.ota_origin="https://ota.zxwl.ntiov.com:20443";c.revision_product="top_flying_wing";c.artifact_name="top_flying_wing_app.bin";c.version_prefix="top-flying-wing-";c.running_version=TopFlyingWing_AppFwVersion();c.ca_pem=(const uint8_t*)g_ota_ca_pem;c.ca_pem_length=(uint32_t)(sizeof(g_ota_ca_pem)-1U);c.app_start_addr=APP_START_ADDR;c.app_size=(uint32_t)(&__app_image_end-(uint8_t*)APP_START_ADDR);c.app_max_size=APP_MAX_SIZE;
+ memset(&c, 0, sizeof(c));
+ c.ota_origin = ABOX_BOOT_V2_DEVICE_OTA_ORIGIN;
+ c.revision_product = "top_flying_wing";
+ c.artifact_name = "top_flying_wing_app.bin";
+ c.version_prefix = "top-flying-wing-";
+ c.running_version = TopFlyingWing_AppFwVersion();
+ c.ca_file = ABOX_BOOT_V2_DEVICE_OTA_CA_FILE;
+ c.ca_pem = (const uint8_t *)g_device_ota_ca_pem;
+ c.ca_pem_length = (uint32_t)(sizeof(g_device_ota_ca_pem) - 1U);
+ c.app_start_addr = APP_START_ADDR;
+ c.app_size = (uint32_t)(&__app_image_end - (uint8_t *)APP_START_ADDR);
+ c.app_max_size = APP_MAX_SIZE;
  p.mqtt_client_index=mqtt_client;p.mqtt_stop=mqtt_stop;p.workspace_borrow=borrow;p.workspace_return=release;p.may_start_seed=may_start_seed;
  (void)bind_layout();if(!ABoxBootV2App_Init(&p,&c))APP_LOGE("OTA","initialization failed");
 }

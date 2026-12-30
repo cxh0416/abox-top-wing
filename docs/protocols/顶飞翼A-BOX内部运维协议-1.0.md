@@ -1,14 +1,36 @@
-# 顶飞翼 A-BOX 内部运维协议
+# 顶飞翼 A-BOX 内部运维协议 1.3
 
 内部资料，不作为业务对接协议对外交付。
 
 文档修订：1.3（文件名保留 `1.0` 以兼容既有引用）
 
-当前源码构建标识：`top-flying-wing-1.1.0`
+适用于 `main` 的中天和乐聚变体。运行版本以设备 `get_info` 的 `data.result.fwVersion` 为准。
 
 接口兼容起点：`top-flying-wing-1.0.0`
 
 产品标识：`top_flying_wing`
+
+**目录**
+
+- [1. 协议定位](#1-协议定位)
+- [2. 通用约定](#2-通用约定)
+  - [2.1 Topic](#21-topic)
+  - [2.2 请求结构](#22-请求结构)
+  - [2.3 响应结构](#23-响应结构)
+  - [2.4 重复投递](#24-重复投递)
+- [3. 内部配置与查询](#3-内部配置与查询)
+  - [3.1 查询设备信息](#31-查询设备信息)
+  - [3.2 获取内存日志](#32-获取内存日志)
+  - [3.3 清空内存日志](#33-清空内存日志)
+  - [3.4 受控重启](#34-受控重启)
+  - [3.5 受控修改 TLS MQTT 配置](#35-受控修改-tls-mqtt-配置)
+- [4. 增量运行日志](#4-增量运行日志)
+- [5. Boot V2 OTA](#5-boot-v2-ota)
+  - [5.1 请求](#51-请求)
+  - [5.2 执行和响应语义](#52-执行和响应语义)
+  - [5.3 安装状态](#53-安装状态)
+- [6. 平台安全要求](#6-平台安全要求)
+- [7. TLS 与内部授时](#7-tls-与内部授时)
 
 ## 1. 协议定位
 
@@ -61,7 +83,7 @@ A-BOX 只订阅自身精确的配置和 OTA 请求 Topic。内部响应优先于
 | `data.params` | Object | 是 | 命令参数 |
 | `data.product` | String | 否 | 当前内部请求为兼容既有 A-BOX V2 平台允许省略；若携带应为 `top_flying_wing` |
 
-内部请求当前不依赖 `data.product` 做设备授权，设备身份由精确 Topic 中的 `{deviceId}` 和受控 Broker 权限确定。公共 V4 按 Topic 中的设备 ID 和 Manifest 的 `wing` 能力对接，不携带旧 `deviceType` 路由字段；内部身份规则不变。
+内部请求当前不依赖 `data.product` 做设备授权，设备身份由精确 Topic 中的 `{deviceId}` 和受控 Broker 权限确定。公共 V4 按 Topic 中的设备 ID 和 Manifest 的 `wing` 和可选 `device_power` 能力对接，不携带旧 `deviceType` 路由字段；内部身份规则不变。
 
 ### 2.3 响应结构
 
@@ -140,13 +162,14 @@ A-BOX 只订阅自身精确的配置和 OTA 请求 Topic。内部响应优先于
     "result": {
       "vid": "TFW000001",
       "product": "top_flying_wing",
-      "fwVersion": "top-flying-wing-1.1.0",
+      "fwVersion": "top-flying-wing-1.1.36-zt-v2",
       "bootVersion": "abox-boot-2.3.0",
       "bootDescriptorValid": true,
       "bootApiVersion": 1,
       "bootFeatures": 15,
       "otaScheme": "boot_v2_ufs",
       "otaDownloader": "app",
+      "otaCaProfile": "device-ota-rsa-v1",
       "stableSeedSource": "local_flash",
       "otaBootstrapNeedsRevision": false,
       "otaState": "CONFIRMED",
@@ -170,7 +193,18 @@ A-BOX 只订阅自身精确的配置和 OTA 请求 Topic。内部响应优先于
 }
 ```
 
-`bootVersion` 只有在 Boot descriptor 校验有效时可信；平台应结合 `bootDescriptorValid` 判断。`stableSeedSource=local_flash` 表示稳定槽从当前运行 App 的本地 Flash 初始化，不依赖平台先发布一个引导 revision；因此 `otaBootstrapNeedsRevision` 固定为 `false`。`canSessionMode=idle_limit_monitor` 表示设备在空闲时查询限位和位置；旧固件的 `remote_only_idle_silent` 表示空闲时不发起查询。`mqttTls` 表示已保存的 TLS 配置，`mqttTlsActive` 表示当前 runtime 已就绪并启用 TLS，`trustedTime` 表示公共时钟处于可信同步质量；三者不互相替代。响应不返回 MQTT 用户名、密码或 OTA CA 内容。
+`bootVersion` 只有在 Boot descriptor 校验有效时可信；平台应结合 `bootDescriptorValid` 判断。`stableSeedSource=local_flash` 表示稳定槽从当前运行 App 的本地 Flash 初始化，不依赖平台先发布一个引导 revision；因此 `otaBootstrapNeedsRevision` 固定为 `false`。`mqttTls` 表示已保存的 TLS 配置，`mqttTlsActive` 表示当前 runtime 已就绪并启用 TLS，`trustedTime` 表示公共时钟处于可信同步质量；三者不互相替代。默认视图不返回 MQTT 用户名、密码或 OTA CA 内容。
+
+默认视图的 `data.result` 中，下列字段必填且不取 `null`。`view="mqtt"` 不返回 CAN 字段。
+
+| 字段 | 类型 | 中天 | 乐聚 |
+| --- | --- | --- | --- |
+| `fwVersion` | String | 含 `-zt-` | 含 `-lj-` |
+| `canBus` | Integer | `2` | `1` 或 `2`，默认 `2` |
+| `canBitrate` | Integer | `500000` bit/s | `500000` bit/s |
+| `canSessionMode` | String | `idle_limit_monitor`，每 3 秒启动空闲限位和停稳检查 | `remote_only_idle_silent`，完全空闲时不查询控制器 |
+
+`canSessionMode` 描述编译时的控制策略，不能据此判断当前是否停稳。旧设备可能使用无项目标签的版本，需独立核实项目及板型。
 
 `otaPhase` 使用大写状态字符串，当前可能为 `IDLE`、`SEEDING_LOCAL`、`WAIT_MODEM`、`RETRY_WAIT`、`PROVISIONING`、`DOWNLOADING`、`VERIFYING`、`ERROR`，以及公共 HTTPS/UFS 下载器返回的细分阶段。平台不得按旧示例使用小写 `idle` 判断状态。
 
@@ -243,9 +277,8 @@ A-BOX 只订阅自身精确的配置和 OTA 请求 Topic。内部响应优先于
 
 `get_info` 可在 `data.params` 中传入 `"view":"mqtt"`。此时只返回 VID、产品、固件版本、OTA 忙状态、MQTT 配置、已保存的用户名和运维能力，整包仍限 1024 字节。省略 `view` 可读取原完整设备信息。MQTT 视图中 `data.result.mqttCaProfile` 的值为
 `"broker-rsa-v1"` 时，平台可在 `set_mqtt` 的 `data.params` 中携带同名字段及相同值，
-同时指定 `host="mqtt-device.zxwl.ntiov.com"`。若 `get_info` 的 `data.result.mqttDeviceCaHost` 为字符串 `"abox-mqtt.zxwl.ntiov.com"`，也可提交该域名。两种域名均要求 `port=19688`、`tlsEnabled=true` 和
-`tlsProfileId=0`。专用根迁移时可以同时省略 `vid`、`username`、`password`。
-如果提供，这三项须同时存在并与当前逐设备配置相同。不完整的身份、未知配置名或错误目标
+目标优先使用 `data.result.mqttDeviceCaHost` 给出的 `mqtt.abox.ntiov.com`。当前固件也兼容 `mqtt-device.zxwl.ntiov.com` 和 `abox-mqtt.zxwl.ntiov.com`。这些域名均要求 `port=19688`、`tlsEnabled=true` 和 `tlsProfileId=0`。专用根迁移时可以同时省略 `vid`、`username`、`password`。
+如果提供，这三项须同时存在，逐设备凭据保持不变。仅当主机和端口均未变化时，专用根入口才可随受控 VID 变更使用新 VID。不完整的身份、未知配置名或错误目标
 按参数错误返回 `4001`。能力字段在切换前后均可读，平台通过新心跳和独立持久配置读回判定迁移结果。
 
 `tlsEnabled` 必须为 `true`，`tlsProfileId` 必须为整数 `0`，普通切换时，示例中的其余候选字段均必填。普通 MQTT 参数切换使用当前 VID；平台独立 VID 变更入口完成身份预留和逐设备 ACL 调整后，可提交新 VID。候选使用可信域名和实际 TLS 监听端口，保持已有认证模式与逐设备凭据。事务与终态以[公共 V4 运维合同](../../platform/docs/internal/v4_common_maintenance.md)为准：先返回 `202 MQTT_CANDIDATE_TESTING`，完成订阅、心跳证明及持久化读回后返回 `200 MQTT_CONFIG_SAVED`，恢复旧 TLS 连接后返回 `500 MQTT_CANDIDATE_RESTORED`。响应丢失时平台只读核对。
@@ -279,6 +312,8 @@ A-BOX 在没有待发响应、心跳、状态或 OTA 工作时，从 RAM 日志�
 
 ### 5.1 请求
 
+平台向 `/zxwl/abox/{deviceId}/internal/ota` 发送下列格式的请求。示例针对中天 V2，大小和 CRC32 仅展示字段格式，实际值须从同一份已验证的 App 清单取得。
+
 ```json
 {
   "version": "2.0",
@@ -287,8 +322,8 @@ A-BOX 在没有待发响应、心跳、状态或 OTA 工作时，从 RAM 日志�
     "requestId": "4aeecdec-71b4-451f-bbc9-2f01c166b4a7",
     "command": "ota_upgrade",
     "params": {
-      "url": "https://ota.zxwl.ntiov.com:20443/fw-revisions/top_flying_wing/top-flying-wing-1.0.14/top_flying_wing_app.bin",
-      "version": "top-flying-wing-1.0.14",
+      "url": "https://fw.abox.ntiov.com:20443/fw-revisions/top_flying_wing/top-flying-wing-1.1.36-zt-v2/top_flying_wing_app.bin",
+      "version": "top-flying-wing-1.1.36-zt-v2",
       "size": 79708,
       "crc32": "B31A8395"
     }
@@ -296,12 +331,21 @@ A-BOX 在没有待发响应、心跳、状态或 OTA 工作时，从 RAM 日志�
 }
 ```
 
-| 参数 | 类型 | 约束 |
+| 必填参数 | 类型 | 约束 |
 |---|---|---|
-| `url` | String | 必须精确匹配 `https://ota.zxwl.ntiov.com:20443/fw-revisions/top_flying_wing/{version}/top_flying_wing_app.bin` |
-| `version` | String | `top-flying-wing-{主版本}.{次版本}.{修订号}`，GD32 目标须以 `-gd` 结尾，STM32 目标可使用 `-st` 或历史无后缀版本；长度不超过固件字段上限 |
-| `size` | Integer | 大于 0 且不超过 `0x36000` 字节 |
-| `crc32` | String | 8 位十六进制字符串，不带 `0x` |
+| `data.params.url` | String | 精确匹配 `https://fw.abox.ntiov.com:20443/fw-revisions/top_flying_wing/{version}/top_flying_wing_app.bin` |
+| `data.params.version` | String | `top-flying-wing-X.Y.Z-项目-板型`，三个版本段均为十进制数字，完整版本不超过 31 字节 |
+| `data.params.size` | Integer | 1～221184 字节 |
+| `data.params.crc32` | String | 8 位十六进制字符串，不带 `0x` |
+
+上述字段均无默认值，不允许 `null`。目标版本的项目和板型必须同时匹配当前设备。`product` 相同不足以判断兼容性。
+
+| 设备 | V1 / GD32 | V2 / STM32 |
+| --- | --- | --- |
+| 中天 | `-zt-v1` 或 `-zt-gd` | `-zt-v2` 或 `-zt-st` |
+| 乐聚 | `-lj-v1` 或 `-lj-gd` | `-lj-v2` 或 `-lj-st` |
+
+跨项目、跨板型及无项目标签的目标均不启动下载。字段格式检查失败返回 `4001`。通过字段检查后，设备忙时返回 `4003`，未就绪或启动校验拒绝时返回 `500`。
 
 当前 OTA 只安装 App revision。公共平台 `ABox_Boot.bin` 和产品 `TopFlyingWing_Full.bin` 是工厂烧录或维修产物，不通过本 Topic 下发。
 
@@ -325,7 +369,7 @@ A-BOX 在没有待发响应、心跳、状态或 OTA 工作时，从 RAM 日志�
 
 该 `200` 仅表示候选镜像已下载、校验并登记为待安装，设备随后安排重启；不表示 Boot 已完成安装，也不表示新 App 已进入 `CONFIRMED`。
 
-下载或校验失败返回 `500`，`result.error` 携带设备内部错误号。平台应保存原始错误号用于排障，不应把它解释为公共业务响应码。
+下载或校验失败返回 `500`，`data.result.error` 携带设备内部错误号。此类失败响应的待发送保留时间为 45 秒。仅匹配响应 Topic、请求 ID 和成功码的确认能启动对应的重启延时，另有强制重启超时。平台应保存原始错误号用于排障，不应把它解释为公共业务响应码。
 
 ### 5.3 安装状态
 
@@ -352,7 +396,7 @@ A-BOX 在没有待发响应、心跳、状态或 OTA 工作时，从 RAM 日志�
 
 ## 7. TLS 与内部授时
 
-TLS runtime、模组能力探测、证书准备及重连使用公共平台组件。MQTT 使用实际探测可用的上下文 2；HTTPS OTA 保留上下文 1。CA 模式复用已核验的 `UFS:ota_ca.pem`，CA cipher profile 与已有 V4 项目一致，使用 `0xC02B`。能力不支持时不跳过校验、不自动升级模组固件；配置试用可以恢复校验有效的原明文配置，不能通过恢复过程放宽 TLS 目标的能力要求。
+中天只识别带 TLS 标志的有效持久凭据。乐聚允许沿用已保存的明文 MQTT 凭据，此兼容行为不改变 `set_mqtt` 对当前和候选 TLS 连接的要求。两项目均使用平台 TLS 能力探测和凭据校验，不能在 TLS 失败后自动降级。MQTT 与 HTTPS OTA 分别使用对应 CA。
 
 内部授时使用 `/zxwl/abox/{deviceId}/internal/time/request` 和 `/zxwl/abox/{deviceId}/internal/time/response`，接口见 [公共内部授时 V2](../../platform/docs/protocols/A-BOX内部授时协议-V2.0.md)。设备只有在当前 TLS 连接就绪后才发起和接受授时；公共组件处理请求关联、三次采样、RTT、误差和后续刷新。Broker 需要放行这两个内部 Topic，并提供对应授时服务。
 

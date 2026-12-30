@@ -250,9 +250,12 @@ static void seed_legacy_ufs(const char* motion_reply, const char* second_reply)
 #else
         "\"requestId\":\"old-down\",\"command\":\"wing_control\",\"params\":{\"action\":\"descend\"}",
 #endif
-        "\"requestId\":\"old-pending\",\"command\":\"wing_control\",\"params\":{\"action\":\"ascend\"}"
+        "\"requestId\":\"old-pending\",\"command\":\"wing_control\",\"params\":{\"action\":\"ascend\"}",
+        "\"requestId\":\"old-denied\",\"command\":\"power_on\",\"params\":null"
     };
-    const char* const replies[] = {motion_reply, second_reply, NULL};
+    const char* const replies[] = {motion_reply, second_reply, NULL,
+        "{\"version\":\"4.0\",\"timestamp\":1800000000123,\"data\":{\"requestId\":\"old-denied\","
+        "\"code\":4003,\"msg\":\"busy or trusted time unavailable\"}}"};
     ABoxMqttIdemEntry old_entries[LEGACY_COUNT] = {0};
     uint8_t old_replies[LEGACY_COUNT * LEGACY_REPLY_SIZE] = {0};
     const ABoxMqttIdempotency old = {
@@ -266,7 +269,7 @@ static void seed_legacy_ufs(const char* motion_reply, const char* second_reply)
         snprintf(packet, sizeof(packet), "{\"version\":\"4.0\",\"timestamp\":1800000000000,\"data\":{%s,\"expiresAt\":1800000005000}}",
                  commands[i]);
         assert(ABoxMqttRequest_Decode(&decoded, packet, strlen(packet), NULL, NULL) == 200);
-        /* Exercise the first, second and last legacy slots, including gaps. */
+        /* Keep a pending entry in the last slot, with gaps before it. */
         const size_t slot = i == 2U ? LEGACY_COUNT - 1U : i;
         ABoxMqttIdemEntry* entry = &old_entries[slot];
         MQTT_V4_StoreKey("W1", decoded.request_id, entry->request_id);
@@ -350,6 +353,9 @@ static void test_legacy_ufs_migration(void)
     request("old-down", "descend");
     assert(!strcmp(response, second_reply) && !g_tx_count);
 #endif
+    /* An exact match must not replay a disabled command's saved result. */
+    power_request("old-denied", "on");
+    assert(code() == (WING_FEATURE_POWER_CONTROL ? 4003 : 4002) && !g_tx_count);
     request("old-up", "descend"); assert(code() == 4006 && !g_tx_count);
     request("old-pending", "ascend"); assert(code() == 4003 && !g_tx_count);
 }
@@ -373,6 +379,28 @@ static void test_expiry_and_strict_input(void)
     reset_all();expire_during_write=1U;request("expires-during-reservation","ascend");
     assert(code()==4005 && !g_tx_count);
 }
+
+#if !WING_FEATURE_POWER_CONTROL
+static void test_unsupported_power_request_conflict(void)
+{
+    reset_all();
+    request("wing-id", "ascend");
+    assert(!response_count && g_tx_count == 1U);
+    power_request("wing-id", "on"); /* In-flight RAM request. */
+    assert(response_count == 1U && code() == 4006 && g_tx_count == 1U);
+    finish_start();
+    assert(code() == 200);
+
+    reset_controller();
+    boot_storage(); /* Only the persisted wing_control result remains. */
+    power_request("wing-id", "on");
+    assert(code() == 4006 && !g_tx_count);
+    power_request("fresh-id", "on");
+    assert(code() == 4002 && !g_tx_count);
+    request("wing-id", "ascend");
+    assert(code() == 200 && !g_tx_count);
+}
+#endif
 
 static void test_replay_and_reboot(void)
 {
@@ -674,6 +702,7 @@ static void test_legacy_flash_compatibility(void)
     record.response_crc=ABoxBootV2_Crc32(&record.code,offsetof(MqttV4Record,response_crc)-offsetof(MqttV4Record,code)); record.complete_commit=0x34574350U;
     memcpy(flash_page.bytes+MQTT_V4_STORE_OFFSET,&record,sizeof(record));
     request("legacy-1","ascend"); assert(code()==200 && !g_tx_count);
+    power_request("legacy-1", "on"); assert(code() == 4006 && !g_tx_count);
     request("legacy-1","descend"); assert(code()==4006 && !g_tx_count);
     assert(!MQTT_V4_StoreCanErase());
     record.complete_commit=UINT32_MAX; memcpy(flash_page.bytes+MQTT_V4_STORE_OFFSET,&record,sizeof(record));
@@ -853,6 +882,9 @@ int main(int argc, char** argv)
         return 0;
     }
     test_invalid_wing_action();
+#if !WING_FEATURE_POWER_CONTROL
+    test_unsupported_power_request_conflict();
+#endif
     test_first_use_waits_for_trial_confirmation();
     wing_control_regression();
     test_expiry_and_strict_input(); test_replay_and_reboot(); test_uncertain_and_torn_records();

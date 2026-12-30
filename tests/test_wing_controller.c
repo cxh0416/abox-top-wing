@@ -1124,21 +1124,23 @@ static void test_main_state_transitions_mask_can_irq_and_restore_state(void)
 
 static void test_lower_endpoint_stop(void)
 {
-    reset_controller();
-    start_running_with_limits(WING_ACTION_DESCEND, "lower-end", 50U, 250U, 1U);
-    WingController_Task(355U);
-    status(4U, 1U, 356U);
-#if WING_FEATURE_LOWER_TRAVEL_250
-    assert(!count_command('S','T'));
-    WingController_Task(455U);
-    status(3U, 1U, 456U);
-#endif
-    assert(count_command('S','T') == 1U);
-    ack(WING_ACTION_STOP, 457U);
-    status(3U, 0U, 458U);
-    const uint16_t sent = g_tx_count;
-    for (unsigned t = 3000; t <= 60000; t += 3000) WingController_Task(t);
-    assert(g_tx_count == sent);
+    for (uint16_t bottom = 0U; bottom <= 1U; ++bottom)
+    {
+        const uint16_t endpoint = WING_FEATURE_LOWER_TRAVEL_250 ? 3U : bottom + 2U;
+        reset_controller();
+        start_running_with_limits(WING_ACTION_DESCEND, "lower-end", 50U, 250U, bottom);
+        WingController_Task(355U);
+        status(endpoint + 1U, 1U, 356U);
+        assert(!count_command('S','T'));
+        WingController_Task(455U);
+        status(endpoint, 1U, 456U);
+        assert(count_command('S','T') == 1U);
+        ack(WING_ACTION_STOP, 457U);
+        status(endpoint, 0U, 458U);
+        const uint16_t sent = g_tx_count;
+        for (unsigned t = 3000; t <= 60000; t += 3000) WingController_Task(t);
+        assert(g_tx_count == sent);
+    }
 }
 
 int main(void)

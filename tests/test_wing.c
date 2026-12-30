@@ -21,10 +21,12 @@ int main(void)
     assert(WING_ALLOW_PLAINTEXT_MQTT == !zt && !strcmp(WING_OTA_PROJECT_TAG, zt ? "zt" : "lj"));
     assert(!strcmp(WING_CAN_SESSION_MODE, zt ? "idle_limit_monitor" : "remote_only_idle_silent"));
 
-    WingLowerTravel lower = WingState_LowerTravel(250U, 1U);
-#if WING_PROJECT_ID(TOP_WING_PROJECT) == WING_PROJECT_ID_zt
-    assert(lower.minimum_mm == 0U && lower.endpoint_max_mm == 3U);
+    assert(WING_ENDPOINT_TOLERANCE_MM == 2U);
     assert(WingState_LowerTravel(100U, 10U).endpoint_max_mm == 12U);
+    assert(WingState_LowerTravel(250U, 0U).endpoint_max_mm == (zt ? 3U : 2U));
+    WingLowerTravel lower = WingState_LowerTravel(250U, 1U);
+    assert(lower.minimum_mm == (zt ? 0U : 1U) && lower.endpoint_max_mm == 3U);
+#if WING_PROJECT_ID(TOP_WING_PROJECT) == WING_PROJECT_ID_zt
     WingProtocol_EncodeReset(b);
     assert(WingProtocol_Decode(1U, 8U, b, &m) && m.kind == WING_FRAME_RESET_ACK);
     WingProtocol_EncodeMoveTo(0x1234U, b);
@@ -36,8 +38,6 @@ int main(void)
     assert(!WingProtocol_Decode(1U, 8U, b, &m));
 
 #else
-    assert(lower.minimum_mm == 1U && lower.endpoint_max_mm == 4U);
-    assert(WingState_LowerTravel(100U, 10U).endpoint_max_mm == 13U);
     assert(!WingProtocol_Decode(1U, 8U, (const uint8_t[8]){'R','S'}, &m));
     assert(!WingProtocol_Decode(1U, 8U, (const uint8_t[8]){'M','O'}, &m));
 #endif

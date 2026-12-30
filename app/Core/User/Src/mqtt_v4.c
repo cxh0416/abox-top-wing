@@ -285,8 +285,6 @@ void MQTT_V4_HandleRequest(const char* text)
     code = ABoxMqttRequest_Decode(&request, text, text ? strlen(text) : 0U, NULL, NULL);
     if (code != 200U) goto error;
     operation_error = ABoxMqttRequest_Resolve(&request, operations, sizeof(operations)/sizeof(operations[0]), &operation);
-    /* Never replay a saved response for a command absent from this project. */
-    if (operation_error == 4002U) { code = operation_error; goto error; }
     sync = !strcmp(request.command, "sync_state");
     if (operation)
     {
@@ -299,6 +297,8 @@ void MQTT_V4_HandleRequest(const char* text)
             action = !strcmp(cJSON_GetObjectItemCaseSensitive(request.params, "action")->valuestring, "ascend") ?
                 WING_ACTION_ASCEND : WING_ACTION_DESCEND;
     }
+    /* Check each requestId for a digest conflict before blocking replay of
+     * a command that this project does not support. */
     r = find(request.request_id);
     if (r && memcmp(r->digest, request.digest, sizeof(request.digest))) { code = 4006U; goto error; }
     if (r && r->inflight) goto done;
@@ -310,6 +310,7 @@ void MQTT_V4_HandleRequest(const char* text)
     }
     if (r && r->store_slot < 0 && action != WING_ACTION_STOP && power != POWER_OFF)
     {
+        if (operation_error == 4002U) { code = operation_error; goto error; }
         if (sync && r->code == 200U && !MQTT_V4_QueueSync(r->id)) { code = 4003U; goto error; }
         r->retry_response = !respond(r->id, r->code, r->timestamp, r->sync, r->power);
         goto done;
@@ -320,8 +321,9 @@ void MQTT_V4_HandleRequest(const char* text)
     if (legacy > 0)
     {
         if (memcmp(saved.digest, request.digest, sizeof(request.digest))) { code = 4006U; goto error; }
-        if (legacy == 2) (void)respond(request.request_id, (uint16_t)saved.code, saved.timestamp, 0U, POWER_NONE);
-        else { code = 4003U; goto error; }
+        if (legacy != 2) { code = 4003U; goto error; }
+        if (operation_error == 4002U) { code = operation_error; goto error; }
+        (void)respond(request.request_id, (uint16_t)saved.code, saved.timestamp, 0U, POWER_NONE);
         goto done;
     }
     MQTT_V4_StoreKey(g_mqtt_app_device_id, request.request_id, key);
@@ -329,6 +331,7 @@ void MQTT_V4_HandleRequest(const char* text)
     if (match == ABOX_IDEM_CONFLICT) { code = 4006U; goto error; }
     if (match == ABOX_IDEM_REPLAY)
     {
+        if (operation_error == 4002U) { code = operation_error; goto error; }
         size_t length = 0U;
         const char* record = ABoxMqttIdem_Response(cache, index, &length);
         /* Release the request tree before rebuilding the saved reply. */

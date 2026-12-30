@@ -94,12 +94,20 @@ int main(void)
     memset(&new_config, 0xa6, sizeof(new_config));
     old_config.reserved[0] = 0x3149344DU;
     new_config.reserved[0] = 0x3149344DU;
+#if WING_FEATURE_AUTO_RESET
     old_config.reserved[1] = new_config.reserved[1] = UINT32_MAX;
     setup();
     assert(OTA_Info_AutoResetLatched() == 0);
     assert(OTA_Info_SetAutoResetLatched(1U) && OTA_Info_AutoResetLatched() == 1);
     assert(OTA_Info_Clear() && OTA_Info_AutoResetLatched() == 1);
     assert(OTA_Info_SetAutoResetLatched(0U) && OTA_Info_AutoResetLatched() == 0);
+#endif
+    setup();
+    BoardConfigStore_t updated = new_config.board_cfg;
+    assert(OTA_Info_SaveBoardConfig(&updated));
+    OTA_Info_t stored;
+    OTA_Info_Load(&stored);
+    assert(!memcmp(stored.reserved, old_config.reserved, sizeof(stored.reserved)));
     setup();
     assert(OTA_Info_Save(&new_config));
     int save_events = event_count;

@@ -73,6 +73,7 @@ void HAL_GPIO_WritePin(GPIO_TypeDef* port, uint16_t pin, GPIO_PinState value)
     if (port == GPIOB) { assert(clock_b); return; }
     assert(port == GPIOA && clock_a);
     assert(!(pin & ~(GPIO_PIN_0|GPIO_PIN_1|GPIO_PIN_2)));
+    if (pin & (GPIO_PIN_1 | GPIO_PIN_2)) assert(value == GPIO_PIN_RESET);
     if (pin & GPIO_PIN_0)
     {
         if (output != value) ++output_changes;

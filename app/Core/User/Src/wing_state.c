@@ -28,10 +28,15 @@ static void refresh_motion(WingState* state)
 
 WingLowerTravel WingState_LowerTravel(uint16_t top_limit_mm, uint16_t bottom_limit_mm)
 {
+#if WING_FEATURE_LOWER_TRAVEL_250
     /* The 250 mm drive reports zero when retracted, including units with RL minimum 1. */
     if (top_limit_mm == 250U && bottom_limit_mm <= 1U)
         return (WingLowerTravel){ 0U, 3U };
     return (WingLowerTravel){ bottom_limit_mm, (uint32_t)bottom_limit_mm + WING_ENDPOINT_TOLERANCE_MM };
+#else
+    (void)top_limit_mm;
+    return (WingLowerTravel){ bottom_limit_mm, (uint32_t)bottom_limit_mm + 3U };
+#endif
 }
 
 static void refresh_endpoint(WingState* state)

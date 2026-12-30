@@ -43,11 +43,17 @@ endif()
 set(ABOX_PLATFORM_ROOT "${CMAKE_SOURCE_DIR}/../platform" CACHE PATH "ABox platform source root")
 add_subdirectory("${ABOX_PLATFORM_ROOT}" abox_platform_build)
 
+set(TOP_WING_PROJECT "zt" CACHE STRING "Wing project (zt Zhongtian, lj Leju)")
+set_property(CACHE TOP_WING_PROJECT PROPERTY STRINGS zt lj)
+if(NOT TOP_WING_PROJECT MATCHES "^(zt|lj)$")
+    message(FATAL_ERROR "TOP_WING_PROJECT must be zt or lj")
+endif()
+
 set(TOP_WING_CAN_BUS "2" CACHE STRING "Top flying wing CAN port (1 or 2)")
 if(NOT TOP_WING_CAN_BUS MATCHES "^[12]$")
     message(FATAL_ERROR "TOP_WING_CAN_BUS must be 1 or 2")
 endif()
-if(NOT TOP_WING_CAN_BUS STREQUAL "2")
+if(TOP_WING_PROJECT STREQUAL "zt" AND NOT TOP_WING_CAN_BUS STREQUAL "2")
     message(FATAL_ERROR "CAN1 is reserved for WL300D; wing controller must use CAN2")
 endif()
 set(WL300D_CAN_ID "0x18EC0057" CACHE STRING "WL300D exact 29-bit report ID")
@@ -55,10 +61,23 @@ set(WL300D_CAN_BITRATE "500000" CACHE STRING "WL300D CAN1 bitrate (500000 or 250
 if(NOT WL300D_CAN_BITRATE MATCHES "^(500000|250000)$")
     message(FATAL_ERROR "WL300D_CAN_BITRATE must be 500000 or 250000")
 endif()
-set(TOP_FLYING_WING_APP_FW_VERSION "top-flying-wing-1.1.36-zt-${ABOX_BOARD_VERSION}" CACHE STRING "Top flying wing App firmware version")
-string(LENGTH "${TOP_FLYING_WING_APP_FW_VERSION}" wing_version_length)
-if(wing_version_length GREATER 31)
-    message(FATAL_ERROR "App version exceeds Boot State capacity (31 bytes)")
+if(TOP_WING_PROJECT STREQUAL "lj" AND NOT WL300D_CAN_BITRATE STREQUAL "500000")
+    message(FATAL_ERROR "Leju requires 500000 on both CAN buses")
+endif()
+
+# With no override app_version.h selects the project and board defaults.
+set(TOP_FLYING_WING_APP_FW_VERSION "" CACHE STRING "Tagged firmware version override")
+if(NOT TOP_FLYING_WING_APP_FW_VERSION STREQUAL "")
+    if(TOP_WING_GD32)
+        set(wing_board_alias gd)
+    else()
+        set(wing_board_alias st)
+    endif()
+    string(LENGTH "${TOP_FLYING_WING_APP_FW_VERSION}" wing_version_length)
+    if(wing_version_length GREATER 31 OR NOT TOP_FLYING_WING_APP_FW_VERSION MATCHES
+       "^top-flying-wing-[0-9]+[.][0-9]+[.][0-9]+-${TOP_WING_PROJECT}-(${ABOX_BOARD_VERSION}|${wing_board_alias})$")
+        message(FATAL_ERROR "Expected -${TOP_WING_PROJECT}-${ABOX_BOARD_VERSION} or -${TOP_WING_PROJECT}-${wing_board_alias} (31 bytes maximum)")
+    endif()
 endif()
 
 # Enable CMake support for ASM and C languages
@@ -72,7 +91,7 @@ if(ENROLL_ORIGIN)
         ENROLL_ORIGIN="${ENROLL_ORIGIN}")
 endif()
 set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
-    "${CMAKE_SOURCE_DIR}/STM32F105xx_FLASH.ld"
+    "${CMAKE_SOURCE_DIR}/STM32F105XX_FLASH.ld"
 )
 
 # Add STM32CubeMX generated sources
@@ -87,11 +106,6 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    Core/User/Src/anti_pinch_alarm.c
-    Core/User/Src/anti_pinch_board.c
-    Core/User/Src/ultrasonic_alarm.c
-    Core/User/Src/ultrasonic_board.c
-    Core/User/Src/ultrasonic_monitor.c
     Core/User/Src/app_log.c
     Core/User/Src/board_config.c
     Core/User/Src/mqtt_app.c
@@ -114,7 +128,6 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/User/Src/time_base.c
     Core/User/Src/wing_protocol.c
     Core/User/Src/wing_state.c
-    Core/User/Src/wing_power.c
     Core/User/Src/wing_controller.c
 )
 
@@ -127,11 +140,24 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     TOP_FLYING_WING_BOOT_V2_APP=1
+    TOP_WING_PROJECT=${TOP_WING_PROJECT}
     TOP_WING_CAN_BUS=${TOP_WING_CAN_BUS}
-    WL300D_CAN_ID=${WL300D_CAN_ID}
-    WL300D_CAN_BITRATE=${WL300D_CAN_BITRATE}
-    TOP_FLYING_WING_APP_FW_VERSION="${TOP_FLYING_WING_APP_FW_VERSION}"
 )
+if(NOT TOP_FLYING_WING_APP_FW_VERSION STREQUAL "")
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        TOP_FLYING_WING_APP_FW_VERSION="${TOP_FLYING_WING_APP_FW_VERSION}")
+endif()
+if(TOP_WING_PROJECT STREQUAL "zt")
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        Core/User/Src/wing_power.c
+        Core/User/Src/anti_pinch_alarm.c
+        Core/User/Src/anti_pinch_board.c
+        Core/User/Src/ultrasonic_alarm.c
+        Core/User/Src/ultrasonic_board.c
+        Core/User/Src/ultrasonic_monitor.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        WL300D_CAN_ID=${WL300D_CAN_ID} WL300D_CAN_BITRATE=${WL300D_CAN_BITRATE})
+endif()
 
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
@@ -157,10 +183,6 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
 if(TOP_WING_GD32)
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ABOX_UART_ENABLED_MASK=0x01U)
-    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE TOP_WING_ZHONGTIAN=1)
-    if(NOT TOP_FLYING_WING_APP_FW_VERSION MATCHES "^top-flying-wing-[0-9]+[.][0-9]+[.][0-9]+-(zt-(v1|gd)|gd)$")
-        message(FATAL_ERROR "Expected -zt-v1, -zt-gd or a transition -gd version")
-    endif()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/User/gd32/main_gd32.c
         Core/User/gd32/wing_gd_can.c Core/Src/syscalls.c Core/Src/sysmem.c)
     abox_platform_attach_f105_app(${CMAKE_PROJECT_NAME} PRODUCT_CONFIG_DIR "${ABOX_PRODUCT_CONFIG_DIR}"
@@ -172,9 +194,6 @@ if(TOP_WING_GD32)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/User/gd32/startup_gd32_wing.c)
     target_include_directories(${CMAKE_PROJECT_NAME} BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/Core/User/gd32")
 else()
-    if(NOT TOP_FLYING_WING_APP_FW_VERSION MATCHES "^top-flying-wing-[0-9]+[.][0-9]+[.][0-9]+-(zt-(v2|st)|st)$")
-        message(FATAL_ERROR "Expected -zt-v2, -zt-st or a transition -st version")
-    endif()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/User/Src/abox_product_port.c
         "${ABOX_PLATFORM_ROOT}/targets/stm32f105_ec800_v1/enrollment_identity_stm32f105.c")
     target_link_libraries(${CMAKE_PROJECT_NAME} stm32cubemx)

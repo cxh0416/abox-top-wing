@@ -1,11 +1,17 @@
 [CmdletBinding()]
-param([string] $FirmwareVersion = 'top-flying-wing-1.1.36-zt-v1')
+param(
+    [Parameter(Mandatory)] [Alias('-project')] [ValidateSet('zt', 'lj')] [string] $Project,
+    [Alias('Version', '-version')] [string] $FirmwareVersion
+)
 $ErrorActionPreference = 'Stop'
-if ($FirmwareVersion -cnotmatch '^top-flying-wing-[0-9]+\.[0-9]+\.[0-9]+-(zt-(v1|gd)|gd)$') {
-    throw 'Expected -zt-v1, -zt-gd or a transition -gd version.'
+$output = 'build/candidate-' + $Project + '-' + [Guid]::NewGuid().ToString('N')
+$options = @('--project', $Project, '--candidate', $output)
+if ($PSBoundParameters.ContainsKey('FirmwareVersion')) {
+    if ($FirmwareVersion -cnotmatch "^top-flying-wing-[0-9]+\.[0-9]+\.[0-9]+-$Project-(v1|gd)$") {
+        throw "Expected -$Project-v1 or -$Project-gd."
+    }
+    $v2Version = $FirmwareVersion -creplace '-gd$', '-st' -creplace '-v1$', '-v2'
+    $options += @('--version', $v2Version)
 }
-$output = 'build/candidate-pair-' + [Guid]::NewGuid().ToString('N')
-$v2Version = if ($FirmwareVersion.EndsWith('-gd')) { $FirmwareVersion -replace '-gd$', '-st' }
-             else { $FirmwareVersion -replace '-v1$', '-v2' }
-& python (Join-Path $PSScriptRoot 'build_paired_release.py') --version $v2Version --candidate $output
+& python (Join-Path $PSScriptRoot 'build_paired_release.py') @options
 if ($LASTEXITCODE -ne 0) { throw 'Candidate pair failed.' }

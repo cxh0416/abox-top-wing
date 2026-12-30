@@ -15,7 +15,15 @@ void NVIC_SystemReset(void);
 #define HAL_GetUIDw0() (0x12345678U)
 #define HAL_GetUIDw1() (0x9ABCDEF0U)
 #define HAL_GetUIDw2() (0x13579BDFU)
-#ifdef APP_LOG_IRQ_TEST
+#ifdef WING_TEST_IRQ_TRACKING
+uint32_t WingTest_GetPrimask(void);
+void WingTest_DisableIrq(void);
+void WingTest_SetPrimask(uint32_t value);
+#define __disable_irq() WingTest_DisableIrq()
+#define __enable_irq() WingTest_SetPrimask(0U)
+#define __get_PRIMASK() WingTest_GetPrimask()
+#define __set_PRIMASK(value) WingTest_SetPrimask(value)
+#elif defined(APP_LOG_IRQ_TEST)
 uint32_t AppLogTest_GetPrimask(void);
 void AppLogTest_DisableIrq(void);
 void AppLogTest_SetPrimask(uint32_t value);

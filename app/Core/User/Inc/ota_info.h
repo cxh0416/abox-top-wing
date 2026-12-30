@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "boot_cfg.h"
+#include "wing_variant.h"
 
 #define BOARD_CONFIG_MAGIC 0x57434647U
 #define BOARD_CONFIG_VERSION 1U
@@ -46,9 +47,11 @@ uint8_t OTA_Info_PrepareExternalWrite(void);
 void OTA_Info_Load(OTA_Info_t* info);
 uint8_t OTA_Info_Save(const OTA_Info_t* info);
 uint8_t OTA_Info_Clear(void);
+#if WING_FEATURE_AUTO_RESET
 /* Main loop only. Returns -1 if the one-shot marker cannot be read. */
 int OTA_Info_AutoResetLatched(void);
 uint8_t OTA_Info_SetAutoResetLatched(uint8_t latched);
+#endif
 uint8_t OTA_Info_LoadBoardConfig(BoardConfigStore_t* cfg);
 uint8_t OTA_Info_SaveBoardConfig(const BoardConfigStore_t* cfg);
 uint8_t OTA_Info_HasRequest(void);

@@ -20,8 +20,10 @@ static uint32_t ready_sequence, report_sequence;
 static uint64_t report_operation, boot_seed;
 static uint8_t report_pending, report_telemetry;
 static uint8_t retry_snapshot;
+#if WING_FEATURE_POWER_CONTROL
 typedef struct { char request_id[65]; uint32_t tick; uint8_t on; } PowerReport;
 static PowerReport power_reports[8];
+#endif
 static uint8_t power_report_head, power_report_count, report_power_event, report_sync;
 static char sync_queue[2][65];
 static uint8_t sync_count, sync_stage;
@@ -31,6 +33,7 @@ static const ABoxMqttCommandDescriptor commands[] = {{"wing_control", "wing", AB
 static const ABoxMqttReportDescriptor reports[] = {{"wing_status", "wing", "state"}, {"wing_position", "wing", "telemetry"}};
 static const ABoxMqttProfileDescriptor profile = {"wing", "1.0", commands, 1U, reports, 2U};
 
+#if WING_FEATURE_POWER_CONTROL
 void MQTT_V4_QueuePowerReport(const char* request_id, uint8_t on)
 {
     uint8_t tail;
@@ -49,6 +52,7 @@ void MQTT_V4_QueuePowerReport(const char* request_id, uint8_t on)
     power_reports[tail].tick = HAL_GetTick();
     ++power_report_count;
 }
+#endif
 
 int MQTT_V4_QueueSync(const char* id)
 {
@@ -123,6 +127,7 @@ static int encode_state(const WingSnapshot* snapshot, const char* request_id, ui
     return ok;
 }
 
+#if WING_FEATURE_POWER_CONTROL
 static int encode_power_state(const char* request_id, uint8_t on, uint32_t captured_tick)
 {
     char id[97];
@@ -138,14 +143,19 @@ static int encode_power_state(const char* request_id, uint8_t on, uint32_t captu
     cJSON_Delete(payload);
     return ok;
 }
+#endif
 
 static int publish_meta(ABoxCloudJobKind kind, uint64_t* operation)
 {
     const ABoxCloudV4Profile enabled[] = {
-        {profile.name, profile.version, NULL, 0U}, {"device_power", "1.0", NULL, 0U}
+        {profile.name, profile.version, NULL, 0U},
+#if WING_FEATURE_POWER_CONTROL
+        {"device_power", "1.0", NULL, 0U},
+#endif
     };
     int encoded = kind == ABOX_CLOUD_JOB_MANIFEST ?
-        ABoxCloudV4_Manifest(meta_buf, sizeof(meta_buf), TimeBase_GetReportedMs(), TopFlyingWing_AppFwVersion(), enabled, 2U, 0) :
+        ABoxCloudV4_Manifest(meta_buf, sizeof(meta_buf), TimeBase_GetReportedMs(), TopFlyingWing_AppFwVersion(),
+                             enabled, sizeof(enabled) / sizeof(enabled[0]), 0) :
         ABoxCloudV4_Heartbeat(meta_buf, sizeof(meta_buf), TimeBase_GetReportedMs(), TopFlyingWing_AppFwVersion(), NULL);
     int ok = encoded && MQTT_Core_PublishExTracked(kind == ABOX_CLOUD_JOB_MANIFEST ? g_mqtt_app_manifest_topic : g_mqtt_app_heartbeat_topic,
         meta_buf, kind == ABOX_CLOUD_JOB_MANIFEST ? 1U : 0U, kind == ABOX_CLOUD_JOB_MANIFEST ? 1U : 0U, operation);
@@ -178,7 +188,9 @@ void MQTT_V4_ReportTask(void)
     {
         if (ready_sequence) ABoxCloudBootstrap_NetworkChanged(&bootstrap);
         ready_sequence = MQTT_Core_GetReadySeq();
+#if WING_FEATURE_AUTO_RESET
         WingController_LogAutoResetAlarm();
+#endif
         report_operation = 0U; report_pending = report_is_heartbeat = retry_snapshot = report_power_event = report_sync = 0U;
     }
     ABoxCloudBootstrap_SetReady(&bootstrap, 1);
@@ -188,7 +200,9 @@ void MQTT_V4_ReportTask(void)
         if (receipt == ABOX_MQTT_RECEIPT_PENDING) return;
         ABoxCloudJobKind completed = ABoxCloudBootstrap_Receipt(&bootstrap, bootstrap.generation, bootstrap.operation, receipt == ABOX_MQTT_RECEIPT_CONFIRMED);
         if (completed == ABOX_CLOUD_JOB_HEARTBEAT) g_mqtt_app_last_hb_ok_tick = now;
+#if WING_FEATURE_POWER_CONTROL
         if (completed == ABOX_CLOUD_JOB_STATE) MQTT_V4_QueuePowerReport(NULL, WingPower_IsOn());
+#endif
     }
     if (ABoxCloudBootstrap_Active(&bootstrap))
     {
@@ -217,7 +231,7 @@ void MQTT_V4_ReportTask(void)
             { power_report_head = (uint8_t)((power_report_head + 1U) % 8U); --power_report_count; }
             if (report_sync && sync_count)
             {
-                if (!sync_stage) sync_stage = 1U;
+                if (WING_FEATURE_POWER_CONTROL && !sync_stage) sync_stage = 1U;
                 else { sync_stage = 0U; if (--sync_count) strcpy(sync_queue[0], sync_queue[1]); }
             }
             report_power_event = report_sync = 0U;
@@ -241,20 +255,24 @@ void MQTT_V4_ReportTask(void)
         else if (sync_count)
         {
             id = sync_queue[0];
+#if WING_FEATURE_POWER_CONTROL
             if (sync_stage) { if (!encode_power_state(id, WingPower_IsOn(), now)) return; }
             else
+#endif
             {
                 memset(&report, 0, sizeof(report)); WingController_CopySnapshot(&report.snapshot);
                 if (!encode_state(&report.snapshot, id, 0U, now)) return;
             }
             report_sync = 1U;
         }
+#if WING_FEATURE_POWER_CONTROL
         else if (power_report_count)
         {
             const PowerReport* p = &power_reports[power_report_head];
             if (!encode_power_state(p->request_id, p->on, p->tick)) return;
             report_power_event = 1U;
         }
+#endif
         else if (WingController_TakeReport(&report))
         { if (!encode_state(&report.snapshot, report.request_id, 0U, report.tick)) { retry_snapshot = 1U; return; } }
         else

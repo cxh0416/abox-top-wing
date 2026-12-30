@@ -1,4 +1,8 @@
 #include "wing_app_service.h"
+#include "wing_controller.h"
+#include "anti_pinch_board.h"
+#include "ultrasonic_board.h"
+#include "mqtt_v4.h"
 #include "ec_power.h"
 #ifdef ABOX_MCU_GD32F105
 #include "abox_board.h"
@@ -21,6 +25,21 @@ static char order[16];
 static unsigned order_size;
 static void record(char c) { assert(order_size<sizeof(order)-1); order[order_size++]=c; order[order_size]=0; }
 uint32_t HAL_GetTick(void) { return now; }
+void WingController_Task(uint32_t tick_ms) { assert(tick_ms == now); record('W'); }
+#if WING_FEATURE_ULTRASONIC
+uint8_t UltrasonicBoard_TakeTrigger(void) { return 0U; }
+void UltrasonicMonitor_Task(uint32_t tick_ms) { assert(tick_ms == now); record('U'); }
+uint8_t AntiPinchBoard_TakeTrigger(void) { return 0U; }
+uint8_t AntiPinchBoard_IsPressed(void) { return 0U; }
+void WingController_AntiPinch(uint8_t pressed, uint8_t trigger)
+{ assert(!pressed && !trigger); record('P'); }
+void WingController_UltrasonicStop(void) { assert(0); }
+void MQTT_V4_CancelPendingMotion(void) { assert(0); }
+uint8_t MQTT_V4_ControlPending(void) { return 0U; }
+uint8_t MQTT_App_MaintenancePending(void) { return 1U; }
+uint8_t WingController_AutoResetActive(void) { return 0U; }
+void WingController_AutoResetTask(uint8_t pending) { assert(pending); record('R'); }
+#endif
 void EC_Power_Task(void) { }
 uint8_t EC_Power_IsOnDone(void) { return power_done; }
 void EC_Power_ForceOff(void) { power_done = 0; }
@@ -82,6 +101,14 @@ int main(void)
     start_error=0; poll(8129);
     assert(!at.quarantined && reset_events==1 && !strcmp(order,"OMEC"));
     poll(8130); assert(reset_events==1 && provisions==1);
+
+    order_size = 0;
+    WingAppService_RunOnce();
+#if WING_FEATURE_AUTO_RESET
+    assert(!strcmp(order, "UPWOMECR"));
+#else
+    assert(!strcmp(order, "WOMEC"));
+#endif
 
     /* UART-only restart cannot clear isolation or fabricate a modem reset. */
     ABoxEc800Rx_RequestRestart(&rx); poll(8131);

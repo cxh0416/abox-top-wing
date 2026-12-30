@@ -205,7 +205,7 @@ static cJSON* device_info(const cJSON* params)
     cJSON_AddNumberToObject(obj, "canBus", TOP_WING_CAN_BUS);
     cJSON_AddNumberToObject(obj, "canBitrate", 500000U);
     cJSON_AddNumberToObject(obj, "feedbackTimeoutMs", WING_ACTIVE_FEEDBACK_TIMEOUT_MS);
-    cJSON_AddStringToObject(obj, "canSessionMode", "idle_limit_monitor");
+    cJSON_AddStringToObject(obj, "canSessionMode", WING_CAN_SESSION_MODE);
     return obj;
 }
 

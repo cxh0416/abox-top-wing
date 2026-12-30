@@ -109,8 +109,12 @@ static uint8_t write_config(const OTA_Info_t *info, int reset_latch)
     if (!recover_locked() || !MQTT_V4_StoreCanErase()) goto done;
     next = *info;
     next.reserved[0] = old->reserved[0];
+#if WING_FEATURE_AUTO_RESET
     next.reserved[1] = reset_latch < 0 ? old->reserved[1] :
                        (reset_latch ? 0x52534C31U : UINT32_MAX);
+#else
+    (void)reset_latch;
+#endif
     header[0] = RECOVERY_MAGIC; header[1] = sizeof(*old);
     header[2] = crc32(old, sizeof(*old)); header[3] = crc32(&next, sizeof(next)); header[4] = ~header[3];
     if (!ABox_PortFlashBegin()) goto done;
@@ -132,6 +136,7 @@ done:
 }
 static uint8_t OTA_Info_WriteRaw(const OTA_Info_t *info) { return write_config(info, -1); }
 
+#if WING_FEATURE_AUTO_RESET
 int OTA_Info_AutoResetLatched(void)
 {
     if (!OTA_Info_ReadRaw(&g_ota_info_work)) return -1;
@@ -144,6 +149,7 @@ uint8_t OTA_Info_SetAutoResetLatched(uint8_t latched)
     if (!OTA_Info_ReadRaw(&g_ota_info_work)) return 0U;
     return write_config(&g_ota_info_work, latched != 0U);
 }
+#endif
 
 uint8_t OTA_Info_Save(const OTA_Info_t *info) { return OTA_Info_WriteRaw(info); }
 

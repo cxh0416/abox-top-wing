@@ -25,7 +25,9 @@ const char* MQTT_V4_ReplyMessage(uint16_t code)
         case 4001U: return "invalid request";
         case 4002U: return "unsupported command";
         case 4003U: return "busy or trusted time unavailable";
+#if WING_FEATURE_ULTRASONIC
         case WING_REQUEST_OBSTACLE: return "超声波检测到障碍物，升降已拦截";
+#endif
         case 4005U: return "request expired";
         case 4006U: return "requestId conflict";
         case 5002U: return "controller unavailable";
@@ -39,12 +41,14 @@ const char* MQTT_V4_ReplyMessage(uint16_t code)
 int MQTT_V4_ReplyEncode(char* out, size_t capacity, const char* id, const MqttV4Reply* reply)
 {
     cJSON* result = NULL;
+#if WING_FEATURE_POWER_CONTROL
     if (reply->code == 200U && reply->power != POWER_NONE)
     {
         result = cJSON_CreateObject();
         if (!result || !cJSON_AddBoolToObject(result, "powerOutputOn", reply->power == POWER_ON))
         { cJSON_Delete(result); return 0; }
     }
+#endif
     const uint16_t wire_code = MQTT_V4_ReplyCode(reply->code);
     const uint16_t code = ABoxCloudV4_Response(out, capacity, reply->timestamp, id, wire_code,
                                              MQTT_V4_ReplyMessage(reply->code), result);
@@ -108,8 +112,12 @@ int MQTT_V4_ReplyConvertLegacy(char out[MQTT_V4_REPLY_CAPACITY], const char* res
     const char* id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(data, "requestId"));
     const cJSON* timestamp = cJSON_GetObjectItemCaseSensitive(root, "timestamp");
     const cJSON* code = cJSON_GetObjectItemCaseSensitive(data, "code");
+#if WING_FEATURE_POWER_CONTROL
     const cJSON* result = cJSON_GetObjectItemCaseSensitive(data, "result");
     const cJSON* power = cJSON_GetObjectItemCaseSensitive(result, "powerOutputOn");
+#else
+    const cJSON* power = NULL;
+#endif
     int converted = 0;
     if (id && cJSON_IsNumber(timestamp) && timestamp->valuedouble >= 0 &&
         timestamp->valuedouble <= (double)MAX_TIMESTAMP && cJSON_IsNumber(code) &&

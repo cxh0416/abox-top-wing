@@ -2,6 +2,12 @@
 #include <stdio.h>
 #include <string.h>
 #include "ota_service.h"
+#include "app_version.h"
+#if WING_PROJECT_ID(TOP_WING_PROJECT) == WING_PROJECT_ID_zt
+#define OTHER_TAG "lj"
+#else
+#define OTHER_TAG "zt"
+#endif
 #include "mqtt_v4_store.h"
 #include "abox_boot_v2_app.h"
 #include "abox_boot_v2_device_ota_ca_pem.h"
@@ -22,7 +28,7 @@ static int busy, starts, provisions, polls, credentials, mqtt_ready, config_tria
 static const char *phase="IDLE";
 static const ABoxBootV2AppPort* captured;
 uint32_t HAL_GetTick(void) { return 1U; }
-const char* TopFlyingWing_AppFwVersion(void) { return "top-flying-wing-1.1.34-st"; }
+const char* TopFlyingWing_AppFwVersion(void) { return TOP_FLYING_WING_APP_FW_VERSION; }
 void AppLog_Printf(AppLogLevel_t l, const char* t, const char* f, ...) { (void)l;(void)t;(void)f; }
 uint8_t MQTT_Core_ClientIndex(void) { return 0U; }
 uint8_t MQTT_Core_IsReady(void) { return (uint8_t)mqtt_ready; }
@@ -67,28 +73,41 @@ int main(void)
     strcpy(descriptor.product_id, "abox_stm32f105");
     assert(WingOta_TestDescriptorMatches(&descriptor, 0U));
     assert(!WingOta_TestDescriptorMatches(&descriptor, 1U));
-    strcpy(request.version, "top-flying-wing-1.1.36-zt-v2");
-    assert(WingOta_TestVersionMatches(request.version, 0U));
-    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-zt-st", 0U));
-    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-zt-v1", 1U));
-    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-zt-gd", 1U));
-    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-zt-v1", 0U));
-    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-zt-gd", 0U));
-    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-zt-v2", 1U));
-    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-zt-st", 1U));
+    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-v2", 0U));
+    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-st", 0U));
+    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-v1", 1U));
+    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-gd", 1U));
+    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-v1", 0U));
+    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-gd", 0U));
+    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-v2", 1U));
+    assert(!WingOta_TestVersionMatches("top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-st", 1U));
     const char *invalid[] = {
         NULL, "top-flying-wing-1.2.0", "top-flying-wing-1.2.0-st", "top-flying-wing-1.2.0-v2",
         "top-flying-wing-1.2.0-gd", "top-flying-wing-1.2.0-v1",
-        "top-flying-wing-1.2.0-lj-v2", "top-flying-wing-1.2.0-lj-st",
-        "top-flying-wing-1.2.0-lj-v1", "top-flying-wing-1.2.0-lj-gd",
-        "top-flying-wing-1.2.0-zt-v2-wip", "top-flying-wing-x.2.0-zt-gd",
-        "top-flying-wing-1..0-zt-v2", "top-flying-wing-1.2.123456-zt-v2"
+        "top-flying-wing-1.2.0-" OTHER_TAG "-v2", "top-flying-wing-1.2.0-" OTHER_TAG "-st",
+        "top-flying-wing-1.2.0-" OTHER_TAG "-v1", "top-flying-wing-1.2.0-" OTHER_TAG "-gd",
+        "top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-v2-wip", "top-flying-wing-x.2.0-" WING_OTA_PROJECT_TAG "-gd",
+        "top-flying-wing-1..0-" WING_OTA_PROJECT_TAG "-v2", "top-flying-wing-1.2.123456-" WING_OTA_PROJECT_TAG "-v2"
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
         assert(!WingOta_TestVersionMatches(invalid[i], 0U));
         assert(!WingOta_TestVersionMatches(invalid[i], 1U));
     }
-    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.12345-zt-v2", 0U));
+    assert(WingOta_TestVersionMatches("top-flying-wing-1.2.12345-" WING_OTA_PROJECT_TAG "-v2", 0U));
+#ifdef ABOX_MCU_GD32F105
+    const char* target = "top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-v1";
+    const char* wrong_project = "top-flying-wing-1.2.0-" OTHER_TAG "-v1";
+    const char* wrong_board = "top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-v2";
+    const char* untagged = "top-flying-wing-1.1.34-gd";
+    assert(WingOta_TestVersionMatches(TopFlyingWing_AppFwVersion(), 1U));
+#else
+    const char* target = "top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-v2";
+    const char* wrong_project = "top-flying-wing-1.2.0-" OTHER_TAG "-v2";
+    const char* wrong_board = "top-flying-wing-1.2.0-" WING_OTA_PROJECT_TAG "-v1";
+    const char* untagged = "top-flying-wing-1.1.34-st";
+    assert(WingOta_TestVersionMatches(TopFlyingWing_AppFwVersion(), 0U));
+#endif
+    strcpy(request.version, target);
     assert(!OtaService_AcquireIdemWorkspace());
     OtaService_Init(&at);
     boot_state.state = BOOT_STATE_TRIAL;
@@ -124,9 +143,11 @@ int main(void)
     prepare_allowed=0; assert(!OtaService_Start(&request) && !starts);
     prepare_allowed=1;
     OtaServiceRequest_t rejected = request;
-    strcpy(rejected.version, "top-flying-wing-1.1.35-lj-v2");
+    strcpy(rejected.version, wrong_project);
     assert(!OtaService_Start(&rejected) && !starts);
-    strcpy(rejected.version, "top-flying-wing-1.1.34-st");
+    strcpy(rejected.version, wrong_board);
+    assert(!OtaService_Start(&rejected) && !starts);
+    strcpy(rejected.version, untagged);
     assert(!OtaService_Start(&rejected) && !starts);
     assert(OtaService_Start(&request) && starts==1 && !OtaService_AcquireIdemWorkspace());
     OtaService_Task();assert(polls==7);

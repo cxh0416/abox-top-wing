@@ -56,17 +56,21 @@ static int stopping(void* context, const cJSON* params)
     return action && !strcmp(action, "stop");
 }
 
+#if WING_FEATURE_POWER_CONTROL
 static int power_action(void* context, const cJSON* params)
 {
     (void)context;
     return cJSON_IsNull(params);
 }
+#endif
 
 static const ABoxMqttOperation operations[] = {
     {"wing_control", "wing", ABOX_MQTT_COMMAND_DISCRETE_ACTION, ABOX_MQTT_EXPIRY_REQUIRED, 5000U, direction, NULL, NULL},
     {"wing_control", "wing", ABOX_MQTT_COMMAND_SAFETY_STOP, ABOX_MQTT_EXPIRY_FORBIDDEN, 0U, stopping, NULL, NULL},
+#if WING_FEATURE_POWER_CONTROL
     {"power_on", "device_power", ABOX_MQTT_COMMAND_DISCRETE_ACTION, ABOX_MQTT_EXPIRY_REQUIRED, 5000U, power_action, NULL, NULL},
     {"power_off", "device_power", ABOX_MQTT_COMMAND_SAFETY_STOP, ABOX_MQTT_EXPIRY_OPTIONAL, 0U, power_action, NULL, NULL}
+#endif
 };
 
 void MQTT_V4_IdentityChanged(const char* id)
@@ -92,7 +96,11 @@ static int encode_response(const char* id, uint16_t code, uint64_t timestamp, ui
         const MqttV4Reply reply = {timestamp, code, power};
         return MQTT_V4_ReplyEncode(response_buf, sizeof(response_buf), id, &reply);
     }
+#if WING_FEATURE_POWER_CONTROL
     cJSON* result = cJSON_Parse("{\"expectedStates\":[{\"reportName\":\"wing_status\"},{\"reportName\":\"power_status\"}]}");
+#else
+    cJSON* result = cJSON_Parse("{\"expectedStates\":[{\"reportName\":\"wing_status\"}]}");
+#endif
     if (!result) return 0;
     uint16_t encoded = ABoxCloudV4_Response(response_buf, sizeof(response_buf), timestamp, id, code,
                                            MQTT_V4_ReplyMessage(code), result);
@@ -168,6 +176,7 @@ uint8_t MQTT_V4_ControlPending(void)
     return 0U;
 }
 
+#if WING_FEATURE_POWER_CONTROL
 static uint8_t power_off_pending(void)
 {
     for (unsigned i = 0; i < CACHE_COUNT; ++i)
@@ -180,6 +189,15 @@ static uint8_t power_request_pending(void)
     for (unsigned i = 0; i < CACHE_COUNT; ++i)
         if (requests[i].inflight && !requests[i].completing && requests[i].power != POWER_NONE) return 1U;
     return 0U;
+}
+#endif
+
+static uint8_t motion_busy(void)
+{
+#if WING_FEATURE_POWER_CONTROL
+    if (power_off_pending()) return 1U;
+#endif
+    return WingController_GetSnapshot()->can_session != WING_CAN_SESSION_IDLE_SILENT;
 }
 
 void MQTT_V4_Task(void)
@@ -204,15 +222,16 @@ void MQTT_V4_Task(void)
             uint16_t code = r->cancelled ? 4003U :
                 ABoxMqttIdem_TakeExecutable(cache, index, &clock);
             r->awaiting_dispatch = 0U;
+#if WING_FEATURE_POWER_CONTROL
             if (code == 200U && r->power == POWER_ON)
             {
                 WingPower_Set(1U);
                 MQTT_V4_QueuePowerReport(r->id, 1U);
             }
-            else if (code == 200U)
+#endif
+            if (code == 200U && r->power == POWER_NONE)
             {
-                if (power_off_pending() ||
-                    WingController_GetSnapshot()->can_session != WING_CAN_SESSION_IDLE_SILENT) code = 4003U;
+                if (motion_busy()) code = 4003U;
                 else code = WingController_Request(r->action, r->id);
             }
             if (code) complete(r, code);
@@ -266,12 +285,16 @@ void MQTT_V4_HandleRequest(const char* text)
     code = ABoxMqttRequest_Decode(&request, text, text ? strlen(text) : 0U, NULL, NULL);
     if (code != 200U) goto error;
     operation_error = ABoxMqttRequest_Resolve(&request, operations, sizeof(operations)/sizeof(operations[0]), &operation);
+    /* Never replay a saved response for a command absent from this project. */
+    if (operation_error == 4002U) { code = operation_error; goto error; }
     sync = !strcmp(request.command, "sync_state");
     if (operation)
     {
+#if WING_FEATURE_POWER_CONTROL
         if (!strcmp(request.command, "power_on")) power = POWER_ON;
         else if (!strcmp(request.command, "power_off")) power = POWER_OFF;
-        else if (operation->classification == ABOX_MQTT_COMMAND_SAFETY_STOP) action = WING_ACTION_STOP;
+#endif
+        if (operation->matches == stopping) action = WING_ACTION_STOP;
         else if (operation->matches == direction)
             action = !strcmp(cJSON_GetObjectItemCaseSensitive(request.params, "action")->valuestring, "ascend") ?
                 WING_ACTION_ASCEND : WING_ACTION_DESCEND;
@@ -321,8 +344,10 @@ void MQTT_V4_HandleRequest(const char* text)
     }
     if (match == ABOX_IDEM_UNCERTAIN) { code = 4003U; goto error; }
     if (operation_error != 200U) { code = operation_error; goto error; }
+#if WING_FEATURE_POWER_CONTROL
     if ((power == POWER_ON && power_request_pending()) || (power == POWER_OFF && power_off_pending()))
     { code = 4003U; goto error; }
+#endif
     if (action != WING_ACTION_STOP && power != POWER_OFF && !sync && (legacy < 0 || match == ABOX_IDEM_UNAVAILABLE))
     { code = legacy < 0 || !cache || cache->failed ? 5001U : 4003U; goto error; }
     ABoxClockSnapshot clock = TimeBase_GetSnapshot();
@@ -343,6 +368,7 @@ void MQTT_V4_HandleRequest(const char* text)
     r->valid = r->inflight = 1U; r->sync = sync; r->action = action; r->power = power;
     r->expires_at = request.expires_at; r->has_expiry = request.has_expires_at; r->store_slot = -1; r->tick = HAL_GetTick();
     if (sync) { complete(r, MQTT_V4_QueueSync(r->id) ? 200U : 4003U); goto done; }
+#if WING_FEATURE_POWER_CONTROL
     if (power == POWER_OFF)
     {
         MQTT_V4_CancelPendingMotion();
@@ -350,8 +376,12 @@ void MQTT_V4_HandleRequest(const char* text)
             if (requests[i].power == POWER_ON && requests[i].awaiting_dispatch) requests[i].cancelled = 1U;
         if (!WingPower_IsOn()) { MQTT_V4_QueuePowerReport(r->id, 0U); complete(r, 200U); }
         else { code = WingController_CheckPowerOff(r->id); if (code) complete(r, code); }
+        goto done;
     }
-    else if (action == WING_ACTION_STOP)
+    if (power == POWER_NONE && action != WING_ACTION_STOP && !WingPower_IsOn())
+    { complete(r, 4003U); goto done; }
+#endif
+    if (action == WING_ACTION_STOP)
     {
         /* A stop also cancels an intention still waiting for durable storage.
          * It must never start later after this stop has completed. */
@@ -361,14 +391,16 @@ void MQTT_V4_HandleRequest(const char* text)
     }
     else
     {
-        if (power == POWER_NONE && (power_off_pending() || !WingPower_IsOn() ||
-            WingController_GetSnapshot()->can_session != WING_CAN_SESSION_IDLE_SILENT))
+        if (power == POWER_NONE && motion_busy())
         { complete(r, 4003U); goto done; }
+#if WING_FEATURE_ULTRASONIC
         uint8_t obstacle = power == POWER_NONE && WingController_RejectRemoteStartForUltrasonic();
         if (obstacle && r != &requests[ORDINARY_CACHE_COUNT - 1U])
         { complete(r, WING_REQUEST_OBSTACLE); goto done; }
-        /* Keep the last ordinary slot available after a burst of refused
-         * starts. Journal its terminal refusal without ever arming dispatch. */
+        /* Journal a refusal in the last ordinary slot without arming dispatch. */
+#else
+        const uint8_t obstacle = 0U;
+#endif
         code = ABoxMqttIdem_Begin(cache, key, request.digest, request.expires_at, &clock, &index);
         if (code != 200U) { complete(r, code); goto done; }
         r->store_slot = (int8_t)index;
@@ -390,6 +422,7 @@ void MQTT_V4_HandleResult(const WingControlResult* result)
     code = result->code;
     if (result->action == WING_ACTION_STOP && code == 200U && !result->stop_confirmed)
         code = result->snapshot.fault_code ? 5005U : 5003U;
+#if WING_FEATURE_POWER_CONTROL
     if (r->power == POWER_OFF && code == 200U)
     {
         ABoxClockSnapshot clock = TimeBase_GetSnapshot();
@@ -404,6 +437,7 @@ void MQTT_V4_HandleResult(const WingControlResult* result)
             MQTT_V4_QueuePowerReport(r->id, 0U);
         }
     }
+#endif
     complete(r, code);
 }
 

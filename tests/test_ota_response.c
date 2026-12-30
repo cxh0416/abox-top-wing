@@ -139,7 +139,9 @@ uint8_t MQTT_App_ScheduleMqttConfigTrial(const char* request_id, const char* vid
     ++mqtt_trial_scheduled;
     return 1U;
 }
+#if WING_FEATURE_AUTO_RESET
 uint8_t WingController_AutoResetActive(void) { return 0U; }
+#endif
 const WingSnapshot* WingController_GetSnapshot(void)
 {
     static WingSnapshot snapshot;
@@ -247,6 +249,9 @@ int main(void)
     cJSON* result=cJSON_GetObjectItem(cJSON_GetObjectItem(normal,"data"),"result");
     assert(!strcmp(cJSON_GetObjectItem(result,"product")->valuestring,"top_flying_wing"));
     assert(!strcmp(cJSON_GetObjectItem(result,"otaCaProfile")->valuestring,"device-ota-rsa-v1"));
+    assert(!strcmp(cJSON_GetObjectItem(result,"canSessionMode")->valuestring, WING_CAN_SESSION_MODE));
+    assert(cJSON_GetObjectItem(result,"canBus")->valueint == TOP_WING_CAN_BUS);
+    assert(cJSON_GetObjectItem(result,"canBitrate")->valueint == 500000);
     cJSON_Delete(normal);
     MQTT_App_ResetResponseState();
     char long_request[65]; memset(long_request,'r',64); long_request[64]=0;

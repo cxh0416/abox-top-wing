@@ -11,7 +11,7 @@ static uint8_t payloads[6][8];
 uint32_t HAL_GetTick(void) {return tick;}
 uint32_t HAL_CAN_GetRxFifoFillLevel(CAN_HandleTypeDef* h, uint32_t fifo)
 {assert(h==&hcan1 && fifo==CAN_RX_FIFO0);return count-consumed;}
-int HAL_CAN_GetRxMessage(CAN_HandleTypeDef* h,uint32_t fifo,CAN_RxHeaderTypeDef* head,uint8_t* d)
+int HAL_CAN_GetRxMessage(CAN_HandleTypeDef* h,uint32_t fifo,CAN_RxHeaderTypeDef* head,uint8_t d[8])
 {assert(h==&hcan1 && fifo==CAN_RX_FIFO0);*head=headers[consumed];memcpy(d,payloads[consumed++],8);return HAL_OK;}
 int main(void)
 {

@@ -5,10 +5,6 @@
 #include "can.h"
 #include "wing_state.h"
 
-#ifndef TOP_WING_CAN_BUS
-#define TOP_WING_CAN_BUS 2
-#endif
-
 #define WING_ACTIVE_STATUS_POLL_MS 100U
 #define WING_IDLE_LIMIT_POLL_MS 3000U
 #define WING_QUERY_TIMEOUT_MS 300U
@@ -58,20 +54,30 @@ typedef struct
 
 uint8_t WingController_Init(void);
 void WingController_Task(uint32_t now);
+#if WING_FEATURE_AUTO_RESET
 uint8_t WingController_AutoResetActive(void);
 void WingController_LogAutoResetAlarm(void);
 void WingController_AutoResetTask(uint8_t control_pending);
+#else
+static inline uint8_t WingController_AutoResetActive(void) { return 0U; }
+#endif
+#if WING_FEATURE_ANTI_PINCH
 /* Main-loop only. A confirmed descent enables protection over the full stroke. */
 void WingController_AntiPinch(uint8_t pressed, uint8_t trigger);
+#endif
+#if WING_FEATURE_ULTRASONIC
 uint8_t WingController_RejectRemoteStartForUltrasonic(void);
 void WingController_UltrasonicStop(void);
 uint8_t WingController_IsUltrasonicBlocked(void);
+#endif
 void WingController_OnCanRx(CAN_HandleTypeDef* hcan);
 uint16_t WingController_Request(WingAction action, const char* request_id);
 /* Safety fallback when no request slot is available; no result is correlated. */
 uint16_t WingController_RequestUntrackedStop(void);
+#if WING_FEATURE_POWER_CONTROL
 /* Verify stopped feedback and the lower limit before switching power off. */
 uint16_t WingController_CheckPowerOff(const char* request_id);
+#endif
 const WingSnapshot* WingController_GetSnapshot(void);
 void WingController_CopySnapshot(WingSnapshot* snapshot);
 uint8_t WingController_TakeResult(WingControlResult* result);

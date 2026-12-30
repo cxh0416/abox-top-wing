@@ -2,6 +2,7 @@
 #define WING_PROTOCOL_H
 
 #include <stdint.h>
+#include "wing_variant.h"
 
 #define WING_CAN_TX_ID 0x00000001U
 #define WING_CAN_RX_ID 0x00000001U
@@ -23,8 +24,12 @@ typedef struct
 } WingCanMessage;
 
 uint8_t WingProtocol_EncodeAction(WingAction action, uint8_t out[WING_CAN_DLC]);
+#if WING_FEATURE_AUTO_RESET
 void WingProtocol_EncodeReset(uint8_t out[WING_CAN_DLC]);
+#endif
+#if WING_FEATURE_ANTI_PINCH
 void WingProtocol_EncodeMoveTo(uint16_t position_mm, uint8_t out[WING_CAN_DLC]);
+#endif
 void WingProtocol_EncodeStatusQuery(uint8_t out[WING_CAN_DLC]);
 void WingProtocol_EncodeLimitQuery(uint8_t out[WING_CAN_DLC]);
 uint8_t WingProtocol_Decode(uint32_t ext_id, uint8_t dlc, const uint8_t data[WING_CAN_DLC], WingCanMessage* out);

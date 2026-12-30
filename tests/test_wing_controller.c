@@ -10,6 +10,12 @@
 CAN_HandleTypeDef hcan1 = { 1U };
 CAN_HandleTypeDef hcan2 = { 2U };
 
+#define TEST_CAN (TOP_WING_CAN_BUS == 1 ? &hcan1 : &hcan2)
+static uint32_t g_primask, g_last_tx_primask;
+uint32_t WingTest_GetPrimask(void) { return g_primask; }
+void WingTest_DisableIrq(void) { g_primask = 1U; }
+void WingTest_SetPrimask(uint32_t value) { g_primask = value; }
+
 static uint32_t g_tick;
 static uint8_t g_tx[512][8];
 static uint16_t g_tx_count;
@@ -19,7 +25,8 @@ static uint8_t g_fail_tx;
 static HAL_CAN_StateTypeDef g_can_state = HAL_CAN_STATE_LISTENING;
 static unsigned g_can_init_calls;
 HAL_CAN_StateTypeDef HAL_CAN_GetState(const CAN_HandleTypeDef* hcan)
-{ assert(hcan == &hcan2); return g_can_state; }
+{ assert(hcan == TEST_CAN); return g_can_state; }
+#if WING_FEATURE_POWER_CONTROL
 static uint8_t g_power_output;
 void HAL_GPIO_WritePin(void *port, uint16_t pin, uint8_t value)
 {
@@ -29,7 +36,9 @@ void HAL_GPIO_WritePin(void *port, uint16_t pin, uint8_t value)
 extern uint8_t test_raw_contact, test_sonar_stale, test_marker_write_fail;
 extern int test_reset_marker;
 extern uint8_t test_ultrasonic_blocked;
+#endif
 static unsigned reset_errors;
+#if WING_FEATURE_ULTRASONIC
 extern uint8_t test_ultrasonic_suppressed;
 extern uint8_t test_anti_pinch_scope;
 extern uint32_t test_reset_lamp_tick;
@@ -38,6 +47,7 @@ extern unsigned test_ultrasonic_aborts;
 extern unsigned test_ultrasonic_prestart_warnings;
 extern unsigned test_ultrasonic_hold_clears;
 extern uint32_t test_ultrasonic_prestart_tick;
+#endif
 
 uint32_t HAL_GetTick(void) { return g_tick; }
 void AppLog_Printf(AppLogLevel_t level, const char* tag, const char* fmt, ...)
@@ -46,7 +56,12 @@ void AppLog_Printf(AppLogLevel_t level, const char* tag, const char* fmt, ...)
 int HAL_CAN_AddTxMessage(CAN_HandleTypeDef* hcan, CAN_TxHeaderTypeDef* header,
                          uint8_t data[8], uint32_t* mailbox)
 {
-    (void)hcan;
+    assert(hcan == TEST_CAN);
+    g_last_tx_primask = g_primask;
+#if !WING_FEATURE_AUTO_RESET
+    assert(!(data[0] == 'R' && data[1] == 'S'));
+    assert(!(data[0] == 'M' && data[1] == 'O'));
+#endif
     if (g_fail_tx) return HAL_ERROR;
     assert(header->ExtId == WING_CAN_TX_ID && header->IDE == CAN_ID_EXT && header->DLC == 8U);
     assert(g_tx_count < 512U);
@@ -76,6 +91,7 @@ int HAL_CAN_ActivateNotification(CAN_HandleTypeDef* hcan, uint32_t notification)
 
 static void reset_controller(void)
 {
+#if WING_FEATURE_AUTO_RESET
     test_raw_contact = test_sonar_stale = test_marker_write_fail = 0U;
     test_reset_marker = 0;
     test_reset_lamp_tick = test_reset_lamp_moving = 0U;
@@ -85,11 +101,15 @@ static void reset_controller(void)
     test_ultrasonic_prestart_warnings = 0U;
     test_ultrasonic_hold_clears = 0U;
     test_ultrasonic_prestart_tick = 0U;
+#endif
     g_tick = 0U;
     g_tx_count = 0U;
+    g_primask = g_last_tx_primask = 0U;
     g_have_rx = 0U;
     g_fail_tx = 0U;
+#if WING_FEATURE_POWER_CONTROL
     WingPower_Init();
+#endif
     g_can_state = HAL_CAN_STATE_LISTENING;
     g_can_init_calls = 0U;
     assert(WingController_Init() && g_can_init_calls == 0U);
@@ -100,7 +120,7 @@ static void receive(const uint8_t data[8], uint32_t tick)
     memcpy(g_rx, data, 8U);
     g_have_rx = 1U;
     g_tick = tick;
-    WingController_OnCanRx(&hcan2);
+    WingController_OnCanRx(TEST_CAN);
     assert(!g_have_rx);
 }
 
@@ -333,6 +353,7 @@ static void test_direction_change_fault_and_max_runtime(void)
     assert(WingController_GetSnapshot()->safety_reason == WING_SAFETY_MAX_RUNTIME);
 }
 
+#if WING_FEATURE_ANTI_PINCH
 static void move_ack(uint16_t target, uint8_t rejected, uint32_t tick)
 {
     uint8_t data[8] = { 'M', 'O', (uint8_t)(target >> 8), (uint8_t)target, 0, 0, 0, rejected };
@@ -512,6 +533,7 @@ static void test_pinch_move_abort_paths(void)
     assert(count_command('M', 'O') == 0U);
     assert(WingController_GetSnapshot()->can_session == WING_CAN_SESSION_FAULT);
 }
+#endif
 
 static void test_lost_start_ack_and_unused_bus(void)
 {
@@ -526,10 +548,11 @@ static void test_lost_start_ack_and_unused_bus(void)
 
     reset_controller();
     memset(g_rx, 0, sizeof(g_rx)); g_have_rx = 1U;
-    WingController_OnCanRx(&hcan1);
+    WingController_OnCanRx(TOP_WING_CAN_BUS == 1 ? &hcan2 : &hcan1);
     assert(!g_have_rx && !g_tx_count); /* Unselected FIFO is consumed, not left pending. */
 }
 
+#if WING_FEATURE_ANTI_PINCH
 static void test_pinch_preemption_and_operator_stop(void)
 {
     reset_controller();
@@ -745,7 +768,9 @@ static void test_ultrasonic_near_retraction_suppression(void)
     assert(WingController_IsUltrasonicBlocked());
     assert(WingController_Request(WING_ACTION_ASCEND, "idle-blocked") == WING_REQUEST_OBSTACLE);
 }
+#endif
 
+#if WING_FEATURE_AUTO_RESET
 static void idle_poll(uint32_t tick, uint8_t pending)
 {
     g_tick = tick;
@@ -1029,22 +1054,112 @@ static void test_reset_still_outside(void)
     idle_poll(6752,0); status(0,0,6753); idle_poll(6754,0);
     assert(!test_reset_marker && !count_command('R','S'));
 }
+#endif
+
+static void test_stop_failure_blocks_reversal_until_retry_confirmed(void)
+{
+    WingControlResult result;
+    uint8_t rejected_stop[8] = {'S', 'T', 0U, 0U, 0U, 0U, 0U, 1U};
+
+    for (unsigned failure = 0U; failure < 3U; ++failure)
+    {
+        reset_controller();
+        start_running(WING_ACTION_ASCEND, "up", 50U);
+        assert(WingController_Request(WING_ACTION_STOP, "stop") == 0U);
+        if (failure == 0U) receive(rejected_stop, 256U);
+        else if (failure == 1U) {
+            ack(WING_ACTION_STOP, 256U);
+            status_with_fault(50U, 1U, 1U, 257U);
+        } else {
+            g_tick = 255U + WING_COMMAND_TIMEOUT_MS;
+            WingController_Task(g_tick);
+        }
+        result = take_result();
+        assert(result.action == WING_ACTION_STOP && !result.stop_confirmed);
+        assert(result.code == (failure == 0U ? 5004U : failure == 1U ? 5005U : 5003U));
+        assert(WingController_GetSnapshot()->can_session == WING_CAN_SESSION_FAULT);
+        assert(WingController_Request(WING_ACTION_DESCEND, "down-before-stop") == 4003U);
+        assert(count_command('D', 'N') == 0U);
+        assert(WingController_Request(WING_ACTION_STOP, "retry-stop") == 0U);
+        ack(WING_ACTION_STOP, g_tick + 1U);
+        status(50U, 0U, g_tick + 1U);
+        result = take_result();
+        assert(result.code == 200U && result.stop_confirmed);
+        assert(WingController_Request(WING_ACTION_DESCEND, "down-after-stop") == 0U);
+    }
+}
+
+static void test_lost_start_ack_requires_stop(void)
+{
+    WingControlResult result;
+    reset_controller();
+    assert(WingController_Request(WING_ACTION_ASCEND, "unanswered-up") == 0U);
+    status(50U, 0U, 1U);
+    WingController_Task(251U);
+    status(50U, 0U, 252U);
+    limits(100U, 10U, 253U);
+    assert(count_command('U', 'P') == 1U);
+    g_tick = 253U + WING_COMMAND_TIMEOUT_MS;
+    WingController_Task(g_tick);
+    result = take_result();
+    assert(result.action == WING_ACTION_ASCEND && result.code == 5003U);
+    assert(count_command('S', 'T') == 1U);
+    assert(WingController_Request(WING_ACTION_DESCEND, "early-down") == 4003U);
+    ack(WING_ACTION_STOP, g_tick + 1U);
+    status(50U, 0U, g_tick + 1U);
+    assert(WingController_Request(WING_ACTION_DESCEND, "safe-down") == 0U);
+}
+
+static void test_main_state_transitions_mask_can_irq_and_restore_state(void)
+{
+    reset_controller();
+    assert(WingController_Request(WING_ACTION_ASCEND, "up") == 0U);
+    assert(g_last_tx_primask == 1U && g_primask == 0U);
+    status(50U, 0U, 1U);
+    g_primask = 1U;
+    WingController_Task(251U);
+    assert(g_last_tx_primask == 1U && g_primask == 1U);
+    g_primask = 0U;
+}
+
+static void test_lower_endpoint_stop(void)
+{
+    reset_controller();
+    start_running_with_limits(WING_ACTION_DESCEND, "lower-end", 50U, 250U, 1U);
+    WingController_Task(355U);
+    status(4U, 1U, 356U);
+#if WING_FEATURE_LOWER_TRAVEL_250
+    assert(!count_command('S','T'));
+    WingController_Task(455U);
+    status(3U, 1U, 456U);
+#endif
+    assert(count_command('S','T') == 1U);
+    ack(WING_ACTION_STOP, 457U);
+    status(3U, 0U, 458U);
+    const uint16_t sent = g_tx_count;
+    for (unsigned t = 3000; t <= 60000; t += 3000) WingController_Task(t);
+    assert(g_tx_count == sent);
+}
 
 int main(void)
 {
+#if WING_FEATURE_AUTO_RESET
     test_reset_still_outside();
     test_idle_range_recovery();
     test_retracted_boundaries();
     test_idle_reset_interlocks();
     test_sonar_during_auto_reset();
     test_idle_reset_failure_latch();
+#endif
     reset_controller();
     g_can_state = HAL_CAN_STATE_RESET;
     assert(!WingController_Init());
     assert(g_can_init_calls == 0U);
     assert(WingController_Request(WING_ACTION_ASCEND, "not-ready") == 5001U);
     assert(WingController_Request(WING_ACTION_STOP, "stop-not-ready") == 5001U);
+#if WING_FEATURE_POWER_CONTROL
     assert(WingController_CheckPowerOff("power-not-ready") == 5001U);
+#endif
     assert(g_tx_count == 0U);
     g_can_state = HAL_CAN_STATE_LISTENING;
     assert(WingController_Init());
@@ -1056,11 +1171,16 @@ int main(void)
     test_conflict_and_unexpected_stop();
     test_stop_preemption_and_safety();
     test_direction_change_fault_and_max_runtime();
+    test_stop_failure_blocks_reversal_until_retry_confirmed();
+    test_lost_start_ack_requires_stop();
+    test_main_state_transitions_mask_can_irq_and_restore_state();
+    test_lost_start_ack_and_unused_bus();
+    test_lower_endpoint_stop();
+#if WING_FEATURE_ANTI_PINCH
     test_pinch_bounded_move_and_hold();
     test_pinch_stop_confirmation_and_failures();
     test_pinch_preemption_and_operator_stop();
     test_pinch_move_abort_paths();
-    test_lost_start_ack_and_unused_bus();
     test_ultrasonic_stop_and_no_resume();
     test_ultrasonic_idle_is_alarm_only();
     test_ultrasonic_preempts_can_callback_and_pinch();
@@ -1068,5 +1188,6 @@ int main(void)
     test_ultrasonic_preserves_early_pinch_cycle_and_limits();
     test_anti_pinch_motion_scope();
     test_ultrasonic_near_retraction_suppression();
+#endif
     return 0;
 }

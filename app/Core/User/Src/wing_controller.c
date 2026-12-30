@@ -65,6 +65,9 @@ static uint8_t g_report_head;
 static uint8_t g_report_count;
 static WingSnapshot g_confirmed_stop;
 static uint8_t g_have_confirmed_stop;
+static void push_report(WingReportReason reason);
+
+#if WING_FEATURE_ANTI_PINCH
 typedef enum { PINCH_NONE, PINCH_STOPPING, PINCH_LIMITS, PINCH_MOVE_ACK,
                PINCH_MOVING, PINCH_FINAL_STOP, PINCH_HOLD, PINCH_FAILED } PinchPhase;
 static struct {
@@ -73,7 +76,9 @@ static struct {
     uint16_t start_mm, target_mm, best_mm;
 } g_pinch;
 static uint8_t g_pinch_pressed;
+#endif
 
+#if WING_FEATURE_AUTO_RESET
 typedef enum {
     AUTO_IDLE, AUTO_LIMITS, AUTO_FIRST, AUTO_QUIET, AUTO_SECOND,
     AUTO_DECIDE, AUTO_FINAL_CHECK, AUTO_SEND, AUTO_ACK, AUTO_TRACK
@@ -126,8 +131,6 @@ void WingController_LogAutoResetAlarm(void)
     if (alarm) APP_LOGE("AUTO_RS", "unresolved: %s", alarm);
 }
 
-static void push_report(WingReportReason reason);
-
 static void reset_alarm(const char* reason)
 {
     auto_reset.alarm = reason;
@@ -135,10 +138,10 @@ static void reset_alarm(const char* reason)
              (unsigned)auto_reset_minimum_mm(), (unsigned)auto_reset.top);
     push_report(WING_REPORT_STATE_CHANGED);
 }
-
+#endif
 
 static void stop_failed(uint16_t code);
-static uint8_t enforce_ultrasonic_stop(uint32_t now);
+#if WING_FEATURE_ULTRASONIC
 static uint8_t ultrasonic_near_retraction_suppressed(void)
 {
     const WingSnapshot* snapshot = &g_state.snapshot;
@@ -156,7 +159,9 @@ static void sync_ultrasonic_suppression(void)
     UltrasonicBoard_SetAlarmSuppressed((uint8_t)(WingController_AutoResetActive() || g_session.state == SESSION_IDLE ||
                                                 g_session.quiet_idle_stop || g_session.power_off_check || near));
 }
+#endif
 
+#if WING_FEATURE_ANTI_PINCH
 static uint8_t pinch_backoff_active(void)
 {
     return g_pinch.phase == PINCH_STOPPING || g_pinch.phase == PINCH_LIMITS ||
@@ -175,6 +180,17 @@ static void sync_anti_pinch_scope(void)
 {
     AntiPinchBoard_SetScopeEnabled(
         (uint8_t)(anti_pinch_scope_eligible() || g_pinch.phase != PINCH_NONE));
+}
+#endif
+
+static void sync_protection(void)
+{
+#if WING_FEATURE_ULTRASONIC
+    sync_ultrasonic_suppression();
+#endif
+#if WING_FEATURE_ANTI_PINCH
+    sync_anti_pinch_scope();
+#endif
 }
 
 static CAN_HandleTypeDef* selected_can(void)
@@ -302,8 +318,7 @@ static void finish_idle(WingControlOwner owner)
     copy_id(request_id, g_session.stop_request_id[0] ? g_session.stop_request_id : g_session.direction_request_id);
     clear_session();
     WingState_SetIdleSilent(&g_state, owner);
-    sync_ultrasonic_suppression();
-    sync_anti_pinch_scope();
+    sync_protection();
     push_report(WING_REPORT_STATE_CHANGED);
     /* Preserve the observation at stop confirmation, before idle-silent
      * deliberately invalidates live feedback. This does not change control. */
@@ -328,12 +343,14 @@ static uint8_t begin_stop(StopCause cause, const char* stop_request_id, uint32_t
     const char* tx_id = stop_request_id;
     uint8_t aborted = 1U;
     if (g_session.stop_command_sent) return 1U;
+#if WING_FEATURE_AUTO_RESET
     if (g_session.state == SESSION_AUTO_RESET)
     {
         if (auto_reset.phase == AUTO_ACK)
             aborted = HAL_CAN_AbortTxRequest(selected_can(), CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2) == HAL_OK;
         if (cause != STOP_ENDPOINT) reset_alarm("interrupted/unconfirmed");
     }
+#endif
     if (!g_session.direction_result_sent && g_session.direction_request_id[0])
     {
         push_result(g_session.direction_request_id, g_session.action, 5003U);
@@ -362,13 +379,17 @@ static uint8_t begin_stop(StopCause cause, const char* stop_request_id, uint32_t
 
 static void stop_failed(uint16_t code)
 {
+#if WING_FEATURE_AUTO_RESET
     if (auto_reset.phase >= AUTO_ACK)
     {
         reset_alarm("stop unconfirmed");
         end_probe(HAL_GetTick());
     }
+#endif
     push_result(g_session.stop_request_id, WING_ACTION_STOP, code);
+#if WING_FEATURE_ANTI_PINCH
     if (g_pinch.phase != PINCH_NONE) g_pinch.phase = PINCH_FAILED;
+#endif
     clear_session();
     g_session.state = SESSION_FAULT;
     WingState_SetSession(&g_state, WING_CAN_SESSION_FAULT, WING_PHASE_STOPPING,
@@ -376,6 +397,7 @@ static void stop_failed(uint16_t code)
     push_report(WING_REPORT_STATE_CHANGED);
 }
 
+#if WING_FEATURE_ULTRASONIC
 uint8_t WingController_IsUltrasonicBlocked(void)
 {
     return UltrasonicBoard_ObstacleActive(HAL_GetTick());
@@ -441,15 +463,23 @@ static uint8_t enforce_ultrasonic_stop(uint32_t now)
     }
     return 0U;
 }
+#endif
 
 static void finish_stop(void)
 {
+#if WING_FEATURE_ANTI_PINCH
     PinchPhase pinch_phase = g_pinch.phase;
+#endif
+#if WING_FEATURE_ULTRASONIC
     uint8_t silence_sonar = g_session.silence_on_confirm;
+#endif
+#if WING_FEATURE_AUTO_RESET || WING_FEATURE_ANTI_PINCH
     uint16_t stopped_mm = g_state.snapshot.position_mm;
+#endif
     WingControlOwner owner = g_session.stop_cause == STOP_CONFLICT ?
                              WING_CONTROL_OWNER_LOCAL_SUSPECTED : WING_CONTROL_OWNER_NONE;
     if (g_state.snapshot.fault_code) { stop_failed(5005U); return; }
+#if WING_FEATURE_AUTO_RESET
     if (auto_reset.phase >= AUTO_ACK)
     {
         if (g_session.stop_cause == STOP_ENDPOINT)
@@ -460,13 +490,17 @@ static void finish_stop(void)
         }
         end_probe(HAL_GetTick());
     }
+#endif
     if (g_session.stop_request_id[0])
         push_result(g_session.stop_request_id, WING_ACTION_STOP, 200U);
     WingState_ConfirmStop(&g_state, g_session.stop_request_id, g_session.stop_request_id[0] ? 1U : 0U);
     g_have_confirmed_stop = g_state.snapshot.status_fresh && !g_state.snapshot.fault_code;
     g_confirmed_stop = g_state.snapshot;
     finish_idle(owner);
+#if WING_FEATURE_ULTRASONIC
     if (silence_sonar) UltrasonicBoard_ClearAlarmHold();
+#endif
+#if WING_FEATURE_ANTI_PINCH
     if (pinch_phase == PINCH_STOPPING)
     {
         g_pinch.start_mm = stopped_mm;
@@ -478,8 +512,10 @@ static void finish_stop(void)
         if (!send_query(QUERY_RL, g_pinch.tick)) stop_failed(5001U);
     }
     else if (pinch_phase == PINCH_FINAL_STOP) g_pinch.phase = PINCH_HOLD;
+#endif
 }
 
+#if WING_FEATURE_ANTI_PINCH
 static void pinch_stop(uint32_t now)
 {
     g_pinch.phase = PINCH_FINAL_STOP;
@@ -575,6 +611,7 @@ static uint8_t pinch_task(uint32_t now)
     return g_pinch.phase == PINCH_LIMITS || g_pinch.phase == PINCH_MOVE_ACK ||
            g_pinch.phase == PINCH_MOVING || g_pinch.phase == PINCH_FAILED || g_pinch.phase == PINCH_HOLD;
 }
+#endif
 
 static void assess_running_status(uint32_t now)
 {
@@ -617,16 +654,19 @@ static void assess_running_status(uint32_t now)
 
 uint8_t WingController_Init(void)
 {
+#if WING_FEATURE_AUTO_RESET
     memset(&auto_reset, 0, sizeof(auto_reset));
     end_probe(HAL_GetTick());
+#endif
+#if WING_FEATURE_ANTI_PINCH
     memset(&g_pinch, 0, sizeof(g_pinch));
     g_pinch_pressed = 0U;
+#endif
     g_have_confirmed_stop = 0U;
     g_can_ready = 0U;
     WingState_Init(&g_state);
     clear_session();
-    sync_ultrasonic_suppression();
-    sync_anti_pinch_scope();
+    sync_protection();
     g_result_head = g_result_count = 0U;
     g_report_head = g_report_count = 0U;
     /* MX_CANx_Init owns filter, start and RX interrupt setup and checks each
@@ -637,8 +677,8 @@ uint8_t WingController_Init(void)
         return 0U;
     }
     g_can_ready = 1U;
-    APP_LOGI("WING", "CAN%u idle=limit-monitor tx=0x%08lX rx=0x%08lX",
-             (unsigned)TOP_WING_CAN_BUS, (unsigned long)WING_CAN_TX_ID,
+    APP_LOGI("WING", "CAN%u mode=%s tx=0x%08lX rx=0x%08lX",
+             (unsigned)TOP_WING_CAN_BUS, WING_CAN_SESSION_MODE, (unsigned long)WING_CAN_TX_ID,
              (unsigned long)WING_CAN_RX_ID);
     return 1U;
 }
@@ -649,14 +689,21 @@ static uint16_t controller_request(WingAction action, const char* request_id, ui
     uint16_t code;
     if (!request_id || (!request_id[0] && !(untracked_stop && action == WING_ACTION_STOP)) ||
         action == WING_ACTION_NONE) return 4001U;
+#if WING_FEATURE_POWER_CONTROL
     if (!WingPower_IsOn()) return 5002U;
+#endif
     if (!g_can_ready) return 5001U;
 
+#if WING_FEATURE_AUTO_RESET
     /* An operator request supersedes read-only background observations. */
     if (auto_reset.phase < AUTO_ACK) end_probe(now);
+#endif
     if (action == WING_ACTION_STOP)
     {
+#if WING_FEATURE_POWER_CONTROL
         if (g_session.power_off_check) fail_direction(4003U, WING_CONTROL_OWNER_NONE);
+#endif
+#if WING_FEATURE_ULTRASONIC
         g_session.silence_on_confirm = 1U;
         if (g_session.state == SESSION_IDLE)
         {
@@ -665,18 +712,25 @@ static uint16_t controller_request(WingAction action, const char* request_id, ui
             g_session.quiet_idle_stop = 1U;
             UltrasonicBoard_ClearAlarmHold();
         }
+#endif
+#if WING_FEATURE_ANTI_PINCH
         /* An explicit operator stop cancels any automatic upward continuation. */
         if (g_pinch.phase != PINCH_NONE) g_pinch.phase = PINCH_FINAL_STOP;
+#endif
         /* Idle also needs feedback confirmation for an explicit stop. */
         if (g_session.state == SESSION_WAIT_STOP_ACK || g_session.state == SESSION_WAIT_STOP_STATUS)
             return 5003U;
         return begin_stop(STOP_USER, request_id, now) ? 0U : 5001U;
     }
 
+#if WING_FEATURE_ANTI_PINCH
     if (g_pinch.phase != PINCH_NONE || g_pinch_pressed) return 4003U;
+#endif
     code = WingState_AdmissionCode(&g_state, action);
     if (code) return code;
+#if WING_FEATURE_ULTRASONIC
     if (WingController_RejectRemoteStartForUltrasonic()) return WING_REQUEST_OBSTACLE;
+#endif
     clear_session();
     g_session.state = SESSION_WAIT_RD1;
     g_session.action = action;
@@ -714,6 +768,7 @@ uint16_t WingController_RequestUntrackedStop(void)
     return code;
 }
 
+#if WING_FEATURE_POWER_CONTROL
 uint16_t WingController_CheckPowerOff(const char* request_id)
 {
     uint32_t irq = __get_PRIMASK();
@@ -744,7 +799,9 @@ uint16_t WingController_CheckPowerOff(const char* request_id)
     __set_PRIMASK(irq);
     return code;
 }
+#endif
 
+#if WING_FEATURE_ANTI_PINCH
 void WingController_AntiPinch(uint8_t pressed, uint8_t trigger)
 {
     uint32_t irq = __get_PRIMASK();
@@ -780,6 +837,7 @@ void WingController_AntiPinch(uint8_t pressed, uint8_t trigger)
     sync_anti_pinch_scope();
     __set_PRIMASK(irq);
 }
+#endif
 
 static void receive_ack(const WingCanMessage* message, uint32_t now)
 {
@@ -822,6 +880,7 @@ static void receive_limits(const WingCanMessage* message, uint32_t now)
             fail_direction(5003U, WING_CONTROL_OWNER_NONE);
             return;
         }
+#if WING_FEATURE_POWER_CONTROL
         if (g_session.power_off_check)
         {
             if (message->top_limit_mm <= message->bottom_limit_mm)
@@ -834,6 +893,7 @@ static void receive_limits(const WingCanMessage* message, uint32_t now)
             if (!send_query(QUERY_RD, now)) fail_direction(5001U, WING_CONTROL_OWNER_NONE);
             return;
         }
+#endif
         WingState_SetSession(&g_state, WING_CAN_SESSION_PREFLIGHT, WING_PHASE_STARTING,
                              WING_CONTROL_OWNER_REMOTE);
         g_session.state = SESSION_WAIT_START_ACK;
@@ -852,9 +912,9 @@ static void receive_status(const WingCanMessage* message, uint32_t now)
     if (!message->accepted) return;
     g_session.expected_query = QUERY_NONE;
     WingState_ApplyFeedback(&g_state, now, message->position_mm, message->fault_code, message->moving);
-    sync_ultrasonic_suppression();
-    sync_anti_pinch_scope();
+    sync_protection();
 
+#if WING_FEATURE_POWER_CONTROL
     if (g_session.state == SESSION_WAIT_POWER_STATUS)
     {
         WingLowerTravel lower = WingState_LowerTravel(g_state.snapshot.top_limit_mm, g_state.snapshot.bottom_limit_mm);
@@ -865,6 +925,7 @@ static void receive_status(const WingCanMessage* message, uint32_t now)
         finish_idle(WING_CONTROL_OWNER_NONE);
         return;
     }
+#endif
 
     if (g_session.state == SESSION_WAIT_RD1 || g_session.state == SESSION_WAIT_RD2)
     {
@@ -910,8 +971,7 @@ static void receive_status(const WingCanMessage* message, uint32_t now)
             return;
         }
         WingState_AcceptDirection(&g_state, g_session.action, g_session.direction_request_id, now);
-        sync_ultrasonic_suppression();
-        sync_anti_pinch_scope();
+        sync_protection();
         g_session.state = SESSION_RUNNING;
         g_session.phase_tick = now;
         g_session.last_poll_tick = now;
@@ -930,13 +990,16 @@ static void receive_status(const WingCanMessage* message, uint32_t now)
 
     if (g_session.state == SESSION_WAIT_STOP_STATUS)
     {
+#if WING_FEATURE_AUTO_RESET
         if (WingController_AutoResetActive()) AntiPinchBoard_UpdateResetLamp(now, message->moving);
+#endif
         if (message->fault_code) { stop_failed(5005U); return; }
         if (!message->moving) finish_stop();
         return;
     }
 }
 
+#if WING_FEATURE_AUTO_RESET
 /* The idle probe owns no motion session. Requests cancel it before starting a
  * normal session. Only the main loop can persist the fence and transmit RS. */
 static uint8_t auto_query(AutoPhase phase, uint32_t now)
@@ -1132,6 +1195,7 @@ void WingController_AutoResetTask(uint8_t control_pending)
 done:
     __set_PRIMASK(irq);
 }
+#endif
 
 void WingController_OnCanRx(CAN_HandleTypeDef* hcan)
 {
@@ -1144,19 +1208,27 @@ void WingController_OnCanRx(CAN_HandleTypeDef* hcan)
     if (header.IDE != CAN_ID_EXT || header.RTR != CAN_RTR_DATA ||
         !WingProtocol_Decode(header.ExtId, (uint8_t)header.DLC, data, &msg)) return;
     now = HAL_GetTick();
+#if WING_FEATURE_AUTO_RESET
     if ((g_session.state == SESSION_IDLE && auto_reset.phase != AUTO_IDLE) ||
         g_session.state == SESSION_AUTO_RESET)
     {
         auto_receive(&msg, now);
         return;
     }
+#endif
+#if WING_FEATURE_ULTRASONIC
     if (!g_session.power_off_check && enforce_ultrasonic_stop(now)) return;
+#endif
+#if WING_FEATURE_ANTI_PINCH
     if (g_session.state != SESSION_WAIT_STOP_ACK && g_session.state != SESSION_WAIT_STOP_STATUS &&
         pinch_receive(&msg, now)) return;
+#endif
 
+#if WING_FEATURE_AUTO_RESET
     if (auto_reset.phase >= AUTO_ACK && g_session.stop_command_sent &&
         now - g_session.stop_tick >= WING_COMMAND_TIMEOUT_MS)
     { stop_failed(5003U); return; }
+#endif
     if (msg.kind == WING_FRAME_ACK) receive_ack(&msg, now);
     else if (msg.kind == WING_FRAME_LIMITS) receive_limits(&msg, now);
     else receive_status(&msg, now);
@@ -1165,11 +1237,14 @@ void WingController_OnCanRx(CAN_HandleTypeDef* hcan)
 static void controller_task(uint32_t now)
 {
     WingState_Tick(&g_state, now);
-    sync_ultrasonic_suppression();
-    sync_anti_pinch_scope();
+    sync_protection();
+#if WING_FEATURE_ULTRASONIC
     if (!g_session.power_off_check && enforce_ultrasonic_stop(now)) return;
+#endif
+#if WING_FEATURE_ANTI_PINCH
     if (g_session.state != SESSION_WAIT_STOP_ACK && g_session.state != SESSION_WAIT_STOP_STATUS &&
         pinch_task(now)) return;
+#endif
 
     if (g_session.state == SESSION_IDLE) return;
 

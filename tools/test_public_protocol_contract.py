@@ -1,5 +1,6 @@
 """Check product V4 examples, envelope and Profile fields."""
 from __future__ import annotations
+import argparse
 import json
 import re
 import os
@@ -25,11 +26,29 @@ def product_protocol():
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", choices=("zt", "lj"))
+    parser.add_argument("--packet-test", type=Path)
+    args = parser.parse_args()
+    if bool(args.project) != bool(args.packet_test):
+        parser.error("--project and --packet-test must be specified together")
     text = product_protocol()
     blocks = re.findall(r"```json\s*(.*?)\s*```", text, re.S)
     assert blocks, "no public V4 examples"
     fields = {"motionState", "activeAction", "positionMm", "topLimitMm", "bottomLimitMm",
               "atEndpoint", "faultCode", "controllerOnline", "statusFresh", "safetyStopReason"}
+    if args.packet_test:
+        packets = json.loads(subprocess.check_output([args.packet_test, "--describe"]))["packets"]
+        manifest, heartbeat, state = (p["payload"]["data"] for p in packets)
+        profiles = [{"name": "wing", "version": "1.0"}]
+        if args.project == "zt":
+            profiles.insert(0, {"name": "device_power", "version": "1.0"})
+        assert manifest["profiles"] == profiles
+        assert manifest["firmware"] == heartbeat["firmware"]
+        from build_paired_release import DEFAULT_VERSIONS
+        assert manifest["firmware"] == DEFAULT_VERSIONS[args.project]
+        assert state["reportName"] == "wing_status"
+        blocks.extend(json.dumps(p["payload"], ensure_ascii=False, separators=(",", ":")) for p in packets)
     for index, block in enumerate(blocks, 1):
         obj = json.loads(block)
         assert obj["version"] == "4.0", index

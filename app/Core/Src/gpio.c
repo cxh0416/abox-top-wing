@@ -51,7 +51,12 @@ void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
+#if WING_DEFAULT_OUT3_HIGH
+  HAL_GPIO_WritePin(GPIOA, PVIN_OUT1_Pin|PVIN_OUT2_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(PVIN_OUT3_GPIO_Port, PVIN_OUT3_Pin, GPIO_PIN_SET);
+#else
   HAL_GPIO_WritePin(GPIOA, PVIN_OUT1_Pin|PVIN_OUT2_Pin|PVIN_OUT3_Pin, GPIO_PIN_RESET);
+#endif
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOC, RELAY_CTL_Pin|EN_3_8V_Pin|EC_PWR_Pin|EC_DTR_Pin,
@@ -72,6 +77,7 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pin = PVIN_OUT2_Pin|PVIN_OUT3_Pin;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
+#if WING_FEATURE_ANTI_PINCH
   /*Configure GPIO pins : IO_IN1_Pin IO_IN2_Pin IO_IN3_Pin IO_IN4_Pin */
   GPIO_InitStruct.Pin = IO_IN1_Pin|IO_IN2_Pin|IO_IN3_Pin|IO_IN4_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
@@ -86,6 +92,12 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pin = IO_IN5_Pin;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+#else
+  GPIO_InitStruct.Pin = IO_IN1_Pin|IO_IN2_Pin|IO_IN3_Pin|IO_IN4_Pin|EC_MAIN_RI_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+#endif
 
   /*Configure GPIO pins : RELAY_CTL_Pin EN_3_8V_Pin EC_PWR_Pin EC_DTR_Pin */
   GPIO_InitStruct.Pin = RELAY_CTL_Pin|EN_3_8V_Pin|EC_PWR_Pin|EC_DTR_Pin;

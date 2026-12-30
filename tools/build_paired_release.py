@@ -19,7 +19,8 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / "platform"
-DEFAULT_VERSION = "top-flying-wing-1.1.36-zt-v2"
+DEFAULT_VERSIONS = {"zt": "top-flying-wing-1.1.36-zt-v2", "lj": "top-flying-wing-1.1.35-lj-v2"}
+CAN_MODES = {"zt": "idle_limit_monitor", "lj": "remote_only_idle_silent"}
 BOARDS = {
     "v1": ("gd", "gd32f105_abox_boot", "GD32F105RCT6", "abox-boot-2.3.0-gd",
            "3eb4df8bda5c8a99c338dfe93a289acd43a4b94bf432b5785ec10ea90340f237"),
@@ -36,10 +37,11 @@ def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
 
-def valid_version(version: str, board: str) -> bool:
+def valid_version(version: str, board: str, project: str) -> bool:
+    if project not in CAN_MODES or board not in BOARDS or not isinstance(version, str):
+        return False
     legacy = BOARDS[board][0]
-    # Only transition images may omit the project tag.
-    pattern = rf"top-flying-wing-[0-9]+\.[0-9]+\.[0-9]+-(?:zt-(?:{board}|{legacy})|{legacy})"
+    pattern = rf"top-flying-wing-[0-9]+\.[0-9]+\.[0-9]+-{project}-(?:{board}|{legacy})"
     return len(version) <= 31 and re.fullmatch(pattern, version) is not None
 
 def sha(data: bytes) -> str:
@@ -108,19 +110,21 @@ def artifact(path: Path) -> dict:
 def save_json(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-def can_metadata(app: bytes) -> dict:
-    polling = b"idle_limit_monitor\0" in app
-    return {"can_session_mode": "idle_limit_monitor" if polling else "remote_only_idle_silent",
-            "idle_status_poll_enabled": polling}
+def can_metadata(app: bytes, project: str) -> dict:
+    modes = [mode for mode in CAN_MODES.values() if mode.encode() + b"\0" in app]
+    require(modes == [CAN_MODES[project]], f"{project} CAN session marker missing, wrong or ambiguous")
+    return {"can_session_mode": modes[0], "idle_status_poll_enabled": project == "zt"}
 
-def create_variant(stage: Path, board: str, app: Path, version: str, sources: dict, toolchain: str) -> None:
+def create_variant(stage: Path, board: str, app: Path, version: str, sources: dict, toolchain: str,
+                   project: str) -> None:
     _, _, mcu, boot_version, _ = BOARDS[board]
-    require(valid_version(version, board), f"{board} version invalid")
+    require(valid_version(version, board, project), f"{board} version invalid")
     folder = stage / board
     folder.mkdir()
     boot = boot_file(board).read_bytes()
     app_data = app.read_bytes()
     require(8 <= len(app_data) <= APP_MAX, f"{board} App exceeds its Flash region")
+    can = can_metadata(app_data, project)
     (folder / "ABox_Boot.bin").write_bytes(boot)
     app_out = folder / "TopFlyingWing_App.bin"
     app_out.write_bytes(app_data)
@@ -138,7 +142,7 @@ def create_variant(stage: Path, board: str, app: Path, version: str, sources: di
     manifest = {"manifest_version": 2, "product": "top_flying_wing", "firmware_version": version,
                 "configuration": "Release", "hardware_target": board, "mcu": mcu,
                 "boot_version": boot_version, "ota_scheme": "boot_v2_ufs", "ota_downloader": "app",
-                **can_metadata(app_data),
+                "project": project, **can,
                 "app_range": "0x08008000..0x0803DFFF", "config_recovery_page": "0x0803E000",
                 "boot_state_pages": ["0x0803E800", "0x0803F000"], "config_page": "0x0803F800",
                 "boot_state_initialization": {"format_version": 3, "state_a": "CONFIRMED", "state_b": "erased"},
@@ -148,7 +152,7 @@ def create_variant(stage: Path, board: str, app: Path, version: str, sources: di
     release = {"schema_version": 1, "product": "top_flying_wing", "version": version,
                "artifact": "top_flying_wing_app.bin", "file": "TopFlyingWing_App.bin",
                "immutable": not sources["candidate_only"], "hardware_target": board,
-               "boot_version": boot_version, **can_metadata(app_data), **sources,
+               "boot_version": boot_version, "project": project, **can, **sources,
                **{key: app_artifact[key] for key in ("size", "crc32", "sha256")}}
     save_json(folder / "release.manifest.json", release)
     label = "候选包（不得作为正式发布或 OTA 版本）" if sources["candidate_only"] else "正式烧录包"
@@ -173,15 +177,16 @@ Full SHA-256：{artifacts[2]["sha256"]}。
 '''
     (folder / "README_FLASH.md").write_text(readme, encoding="utf-8", newline="\n")
 
-def validate_variant(folder: Path, board: str, candidate: bool) -> dict:
-    require(folder.is_dir() and {p.name for p in folder.iterdir()} == FILES, f"{board} file set mismatch")
+def validate_variant(folder: Path, board: str, candidate: bool, project: str) -> dict:
+    require(not folder.is_symlink() and folder.is_dir() and {p.name for p in folder.iterdir()} == FILES, f"{board} file set mismatch")
     require(all(p.is_file() and not p.is_symlink() for p in folder.iterdir()), "invalid package entry")
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     release = json.loads((folder / "release.manifest.json").read_text(encoding="utf-8"))
     _, _, mcu, boot_version, boot_hash = BOARDS[board]
     version = manifest["firmware_version"]
-    require(valid_version(version, board), f"{board} version invalid")
-    require(manifest["product"] == release["product"] == "top_flying_wing" and
+    require(valid_version(version, board, project), f"{board} version invalid")
+    require(manifest["project"] == release["project"] == project and
+            manifest["product"] == release["product"] == "top_flying_wing" and
             release["version"] == version and manifest["hardware_target"] == release["hardware_target"] == board and
             manifest["mcu"] == mcu and manifest["boot_version"] == release["boot_version"] == boot_version,
             f"{board} identity mismatch")
@@ -208,7 +213,7 @@ def validate_variant(folder: Path, board: str, candidate: bool) -> dict:
         require(item == artifact(folder / item["name"]), f"{board} artifact mismatch: {item['name']}")
     boot = (folder / "ABox_Boot.bin").read_bytes()
     app = (folder / "TopFlyingWing_App.bin").read_bytes()
-    expected_can = can_metadata(app)
+    expected_can = can_metadata(app, project)
     for obj in (manifest, release):
         require(obj["can_session_mode"] == expected_can["can_session_mode"] and
                 obj["idle_status_poll_enabled"] is expected_can["idle_status_poll_enabled"],
@@ -220,10 +225,9 @@ def validate_variant(folder: Path, board: str, candidate: bool) -> dict:
     sp, reset = struct.unpack_from("<II", app)
     require(0x20000000 <= sp <= 0x20010000 and sp % 8 == 0 and reset & 1 and
             0x08008000 <= (reset & ~1) < 0x08008000 + len(app), f"{board} App vectors invalid")
-    require(("TOP_FLYING_WING_FW_VERSION=" + version).encode() + b"\0" in app and
-            ("TOP_FLYING_WING_MCU=" + mcu).encode() + b"\0" in app, f"{board} App marker mismatch")
-    other = BOARDS["v2" if board == "v1" else "v1"][2]
-    require(("TOP_FLYING_WING_MCU=" + other).encode() + b"\0" not in app, f"{board} wrong MCU marker")
+    for prefix, value in ((b"TOP_FLYING_WING_FW_VERSION=", version), (b"TOP_FLYING_WING_MCU=", mcu)):
+        require(app.count(prefix) == 1 and prefix + value.encode() + b"\0" in app,
+                f"{board} App marker mismatch: {prefix.decode()}")
     require(len(state) == 0x1000 and struct.unpack_from("<IHHII", state) == (0x42535632, 3, 112, 1, 4),
             f"{board} State record invalid")
     image_crc = zlib.crc32(app) & 0xFFFFFFFF
@@ -238,15 +242,15 @@ def validate_variant(folder: Path, board: str, candidate: bool) -> dict:
     for key, expected in (("size", len(app)), ("crc32", crc(app)), ("sha256", sha(app))):
         require(release[key] == expected, f"{board} OTA {key} mismatch")
     readme = (folder / "README_FLASH.md").read_text(encoding="utf-8")
-    require(version in readme and sha(full) in readme, f"{board} README mismatch")
+    require(version in readme and "{{" not in readme and sha(full) in readme, f"{board} README mismatch")
     return manifest
 
-def validate_pair(stage: Path, candidate: bool) -> dict:
+def validate_pair(stage: Path, candidate: bool, project: str) -> dict:
     shared = load_shared()
     shared._check_tree(ROOT, stage)
     require(stage.is_dir() and {p.name for p in stage.iterdir()} == {"v1", "v2"}, "pair must contain exactly v1 and v2")
-    v1 = validate_variant(stage / "v1", "v1", candidate)
-    v2 = validate_variant(stage / "v2", "v2", candidate)
+    v1 = validate_variant(stage / "v1", "v1", candidate, project)
+    v2 = validate_variant(stage / "v2", "v2", candidate, project)
     v1_version, v2_version = v1["firmware_version"], v2["firmware_version"]
     require(v1_version[:-3] == v2_version[:-3] and
             v1_version.endswith("-v1") == v2_version.endswith("-v2"), "pair versions differ")
@@ -254,12 +258,14 @@ def validate_pair(stage: Path, candidate: bool) -> dict:
         require(v1[key] == v2[key], f"pair source metadata differs: {key}")
     return {"v1": v1, "v2": v2}
 
-def publish_pair(stage: Path, sources: dict) -> None:
+def publish_pair(stage: Path, sources: dict, project: str) -> None:
     shared = load_shared()
-    target = shared._inside(ROOT, ROOT / "dist")
+    require(project in CAN_MODES, "invalid project")
+    dist = shared._inside(ROOT, ROOT / "dist")
+    target = shared._inside(ROOT, dist / project)
     stage = shared._inside(ROOT, stage)
-    require(not (stage == target or stage.is_relative_to(target) or target.is_relative_to(stage)), "stage overlaps dist")
-    releases = validate_pair(stage, False)
+    require(not (stage == dist or stage.is_relative_to(dist) or dist.is_relative_to(stage)), "stage overlaps dist")
+    releases = validate_pair(stage, False, project)
     require(formal_sources() == sources, "sources changed during release build")
     for key in sources:
         require(releases["v1"][key] == sources[key], f"formal source mismatch: {key}")
@@ -271,7 +277,8 @@ def publish_pair(stage: Path, sources: dict) -> None:
     try:
         try:
             shutil.copytree(stage, incoming)
-            validate_pair(incoming, False)
+            validate_pair(incoming, False, project)
+            dist.mkdir(exist_ok=True)
             if target.exists():
                 require(target.is_dir(), "dist is not a directory")
                 shared._check_tree(ROOT, target)
@@ -295,14 +302,18 @@ def publish_pair(stage: Path, sources: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", default=DEFAULT_VERSION, help="V2 version (-zt-v2, -zt-st or transition -st)")
+    parser.add_argument("--project", required=True, choices=CAN_MODES)
+    parser.add_argument("--version", help="project-tagged V2 version (-v2 or -st)")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--candidate", type=Path, help="new output directory inside the product root, outside dist")
-    destination.add_argument("--formal", action="store_true", help="require clean committed sources and replace dist as a pair")
+    destination.add_argument("--formal", action="store_true", help="require clean committed sources and replace dist/<project> as a pair")
     parser.add_argument("--product-base", help="candidate snapshot base commit, if known")
     parser.add_argument("--platform-base", help="candidate platform snapshot commit, if known")
     args = parser.parse_args()
-    require(valid_version(args.version, "v2"), "invalid V2 version")
+    if args.version is None:
+        args.version = DEFAULT_VERSIONS[args.project]
+    if not valid_version(args.version, "v2", args.project):
+        parser.error(f"expected a -{args.project}-v2 or -{args.project}-st version of at most 31 bytes")
     if args.formal:
         require(not args.product_base and not args.platform_base, "snapshot labels are only valid for candidates")
         sources = formal_sources()
@@ -327,17 +338,20 @@ def main() -> None:
             build = shared._inside(ROOT, build_run / board)
             subprocess.run(["cmake", "-S", str(ROOT / "app"), "-B", str(build), "-G", "Ninja",
                             "-DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake", "-DCMAKE_BUILD_TYPE=Release",
-                            "-DABOX_BOARD_VERSION=" + board, "-DTOP_FLYING_WING_APP_FW_VERSION=" + version], check=True)
+                            "-DTOP_WING_PROJECT=" + args.project, "-DABOX_BOARD_VERSION=" + board,
+                            "-DTOP_FLYING_WING_APP_FW_VERSION=" + version], check=True)
             subprocess.run(["cmake", "--build", str(build), "--parallel", "4"], check=True)
-            create_variant(stage, board, build / "TopFlyingWing_App.bin", version, sources, toolchain)
-        validate_pair(stage, not args.formal)
+            create_variant(stage, board, build / "TopFlyingWing_App.bin", version, sources, toolchain, args.project)
+        validate_pair(stage, not args.formal, args.project)
         if args.formal:
-            publish_pair(stage, sources)
-            validate_pair(ROOT / "dist", False)
-            print(f"Formal pair: {ROOT / 'dist'}")
+            publish_pair(stage, sources, args.project)
+            validate_pair(target / args.project, False, args.project)
+            print(f"Formal pair: {target / args.project}")
         else:
             print(f"Candidate pair only: {stage}")
     finally:
+        if build_run.exists():
+            shared._remove(ROOT, build_run)
         if args.formal and stage.exists():
             shared._remove(ROOT, stage)
 

@@ -16,7 +16,10 @@ def main() -> None:
     assert "#define UART1_RX_BUF_SZ 1088U" in main_source
     assert "#define UART1_RX_RING_SZ 1152U" in main_source
     assert "ABoxEc800Rx_OnDmaEvent(&g_ec800_rx, Size)" in main_source
-    assert "WingAppService_Poll(HAL_GetTick())" in main_source
+    gd_main = (root / "app/Core/User/gd32/main_gd32.c").read_text(encoding="utf-8")
+    for entry in (main_source, gd_main):
+        assert entry.count("WingAppService_RunOnce();") == 1
+    assert "WingAppService_Poll(HAL_GetTick())" in owner_source
     assert "ABoxAppService_Poll(&service, now)" in owner_source
     assert "ABoxEc800Rx_AfterRestart(service.rx)" in owner_source
     assert "abox::app_service" in cmake

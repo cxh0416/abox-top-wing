@@ -17,17 +17,11 @@
 #include "wing_app_service.h"
 #include "wing_controller.h"
 #include "wing_enrollment.h"
-#ifdef TOP_WING_ZHONGTIAN
 #include "anti_pinch_board.h"
 #include "ultrasonic_board.h"
 #include "wing_power.h"
-#include "mqtt_v4.h"
-#endif
 #include <stdio.h>
 #include <string.h>
-#ifndef WL300D_CAN_BITRATE
-#define WL300D_CAN_BITRATE 500000U
-#endif
 
 static MQTT_CoreConfig_t mqtt_config;
 static Ec800AtCore_t at;
@@ -45,16 +39,14 @@ static void modem_rx(void *context, const uint8_t *data, uint16_t position)
 static void modem_error(void *context) { (void)context; ABoxEc800Rx_RequestRestart(&rx); }
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *h)
 {
-#ifdef TOP_WING_ZHONGTIAN
-    if (h == &hcan1) UltrasonicBoard_OnCanRx(h);
-    else WingController_OnCanRx(h);
-#else
-    WingController_OnCanRx(h);
+#if WING_FEATURE_ULTRASONIC
+    if (h == &hcan1) { UltrasonicBoard_OnCanRx(h); return; }
 #endif
+    WingController_OnCanRx(h);
 }
 void WingGd_SysTick(void)
 {
-#ifdef TOP_WING_ZHONGTIAN
+#if WING_FEATURE_ANTI_PINCH
     AntiPinchBoard_Tick(HAL_GetTick());
 #endif
 }
@@ -73,8 +65,11 @@ int main(void)
     AppLog_Init(); TimeBase_Init();
     APP_LOGI("APP", "%s", g_top_flying_wing_fw_version_marker);
     APP_LOGI("APP", "%s", g_top_wing_mcu_marker);
-#ifdef TOP_WING_ZHONGTIAN
-    UltrasonicBoard_Init(); AntiPinchBoard_Init();
+#if WING_FEATURE_ULTRASONIC
+    UltrasonicBoard_Init();
+#endif
+#if WING_FEATURE_ANTI_PINCH
+    AntiPinchBoard_Init();
 #endif
     EC_Power_Init(); EC_Power_StartRestartSequence();
     int communication_ok = ABoxEc800Rx_Init(&rx, dma, sizeof(dma), ring, sizeof(ring));
@@ -82,12 +77,12 @@ int main(void)
     BoardConfig_Load(); AppLog_SetLevel((AppLogLevel_t)BoardConfig_Get()->diag_log_level);
     /* Bind both CAN IRQ owners only after board and safety state are ready. */
     __disable_irq();
+#if WING_FEATURE_ULTRASONIC
     if (!WingGdCan_Init(WL300D_CAN_BITRATE)) Error_Handler();
-#ifdef TOP_WING_ZHONGTIAN
-    if (!WingController_Init()) Error_Handler();
 #else
-    WingController_Init();
+    if (!WingGdCan_Init(500000U)) Error_Handler();
 #endif
+    if (!WingController_Init()) Error_Handler();
     __enable_irq();
     if (SysTick_Config(SystemCoreClock / 1000U)) Error_Handler();
     NVIC_SetPriority(SysTick_IRQn, 0U);
@@ -108,22 +103,10 @@ int main(void)
     communication_ok = MqttRuntime_Init() && communication_ok;
     communication_ok = communication_ok && WingAppService_Init(&at, &rx);
     if (!communication_ok) APP_LOGE("APP", "communication initialization failed");
-#ifdef TOP_WING_ZHONGTIAN
+#if WING_FEATURE_POWER_CONTROL
     WingPower_Init();
 #endif
     for (;;) {
-#ifdef TOP_WING_ZHONGTIAN
-        if (UltrasonicBoard_TakeTrigger() && !WingController_AutoResetActive()) { MQTT_V4_CancelPendingMotion(); WingController_UltrasonicStop(); }
-        UltrasonicMonitor_Task(HAL_GetTick());
-        uint8_t trigger = AntiPinchBoard_TakeTrigger();
-        if (trigger) MQTT_V4_CancelPendingMotion();
-        WingController_AntiPinch(AntiPinchBoard_IsPressed(), trigger);
-        WingController_Task(HAL_GetTick());
-        WingAppService_Poll(HAL_GetTick());
-        WingController_AutoResetTask(MQTT_V4_ControlPending() || MQTT_App_MaintenancePending());
-#else
-        WingAppService_Poll(HAL_GetTick());
-        if (!communication_ok) WingController_Task(HAL_GetTick());
-#endif
+        WingAppService_RunOnce();
     }
 }

@@ -13,6 +13,10 @@
 #include "abox_uart.h"
 #endif
 #include "wing_enrollment.h"
+#include "wing_controller.h"
+#include "anti_pinch_board.h"
+#include "ultrasonic_board.h"
+#include "mqtt_v4.h"
 
 static ABoxAppService service;
 static ABoxEc800Recovery recovery;
@@ -89,4 +93,28 @@ void WingAppService_Poll(uint32_t now)
         reported_overflow = ABoxEc800Rx_OverflowCount(service.rx);
         APP_LOGE("AT", "USART1 deferred RX overflow=%lu", (unsigned long)reported_overflow);
     }
+}
+
+/* Both boards service local protection and CAN even if the modem is offline.
+ * Incoming commands take precedence over starting an idle reset probe. */
+void WingAppService_RunOnce(void)
+{
+#if WING_FEATURE_ULTRASONIC
+    if (UltrasonicBoard_TakeTrigger() && !WingController_AutoResetActive())
+    {
+        MQTT_V4_CancelPendingMotion();
+        WingController_UltrasonicStop();
+    }
+    UltrasonicMonitor_Task(HAL_GetTick());
+#endif
+#if WING_FEATURE_ANTI_PINCH
+    uint8_t pinch_trigger = AntiPinchBoard_TakeTrigger();
+    if (pinch_trigger) MQTT_V4_CancelPendingMotion();
+    WingController_AntiPinch(AntiPinchBoard_IsPressed(), pinch_trigger);
+#endif
+    WingController_Task(HAL_GetTick());
+    WingAppService_Poll(HAL_GetTick());
+#if WING_FEATURE_AUTO_RESET
+    WingController_AutoResetTask(MQTT_V4_ControlPending() || MQTT_App_MaintenancePending());
+#endif
 }

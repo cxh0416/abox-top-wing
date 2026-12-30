@@ -4,6 +4,7 @@
 #include "test_wing_controller.c"
 #undef main
 #include "mqtt_v4.h"
+#include "app_version.h"
 #include "mqtt_v4_store.h"
 #include "mqtt_app_int.h"
 #include "mqtt_core.h"
@@ -75,7 +76,7 @@ ABoxClockSnapshot TimeBase_GetSnapshot(void)
 uint8_t TimeBase_IsTrusted(void) { return trusted; }
 uint16_t TimeBase_CheckExpiry(uint64_t expiry)
 { ABoxClockSnapshot s = TimeBase_GetSnapshot(); return ABoxMqttV4_CheckExpiry(&s, expiry); }
-const char* TopFlyingWing_AppFwVersion(void) { return "top-flying-wing-1.1.0"; }
+const char* TopFlyingWing_AppFwVersion(void) { return TOP_FLYING_WING_APP_FW_VERSION; }
 uint8_t MQTT_App_QueuePublicResponse(const char* payload, const char* id, uint16_t code)
 {
     assert(code && strlen(payload) <= 1024U);
@@ -239,15 +240,19 @@ static void write_u32(uint8_t* out, uint32_t value)
     for (unsigned i = 0; i < 4U; ++i) out[i] = (uint8_t)(value >> (8U * i));
 }
 
-static void seed_legacy_ufs(const char* motion_reply, const char* power_reply)
+static void seed_legacy_ufs(const char* motion_reply, const char* second_reply)
 {
     enum { LEGACY_COUNT = 9, LEGACY_REPLY_SIZE = 256, FILE_SIZE = 3335 };
     static const char* const commands[] = {
         "\"requestId\":\"old-up\",\"command\":\"wing_control\",\"params\":{\"action\":\"ascend\"}",
+#if WING_FEATURE_POWER_CONTROL
         "\"requestId\":\"old-power\",\"command\":\"power_on\",\"params\":null",
+#else
+        "\"requestId\":\"old-down\",\"command\":\"wing_control\",\"params\":{\"action\":\"descend\"}",
+#endif
         "\"requestId\":\"old-pending\",\"command\":\"wing_control\",\"params\":{\"action\":\"ascend\"}"
     };
-    const char* const replies[] = {motion_reply, power_reply, NULL};
+    const char* const replies[] = {motion_reply, second_reply, NULL};
     ABoxMqttIdemEntry old_entries[LEGACY_COUNT] = {0};
     uint8_t old_replies[LEGACY_COUNT * LEGACY_REPLY_SIZE] = {0};
     const ABoxMqttIdempotency old = {
@@ -296,11 +301,19 @@ static void test_legacy_ufs_migration(void)
 {
     const char* motion_reply = "{\"version\":\"4.0\",\"timestamp\":1800000000123,\"data\":"
         "{\"requestId\":\"old-up\",\"code\":200,\"msg\":\"operation accepted\"}}";
-    const char* power_reply = "{\"version\":\"4.0\",\"timestamp\":9007199254740991,\"data\":"
+#if WING_FEATURE_POWER_CONTROL
+    const char* second_reply = "{\"version\":\"4.0\",\"timestamp\":9007199254740991,\"data\":"
         "{\"requestId\":\"old-power\",\"code\":200,\"msg\":\"operation accepted\",\"result\":{\"powerOutputOn\":true}}}";
+#else
+    const char* second_reply = "{\"version\":\"4.0\",\"timestamp\":9007199254740991,\"data\":"
+        "{\"requestId\":\"old-down\",\"code\":5002,\"msg\":\"controller unavailable\"}}";
+#endif
     const size_t count_offset = 16U + 4U;
     reset_all();
-    seed_legacy_ufs(motion_reply, power_reply);
+    seed_legacy_ufs(motion_reply, second_reply);
+    File rollback_files[2];
+    memcpy(rollback_files, files, sizeof(files));
+    const uint64_t trial_operations = file_operation;
     unsigned before = writes;
     config_write_allowed = 0U;
     boot_storage();
@@ -308,6 +321,10 @@ static void test_legacy_ufs_migration(void)
     request("old-up", "ascend"); assert(code() == 4003 && !g_tx_count);
     request("stop-in-trial", "stop"); assert(count_command('S', 'T') == 1U);
     finish_explicit_stop(g_tick + 1U); assert(code() == 200);
+    /* A trial that reboots before confirmation leaves the exact 9-slot files
+     * in place for the previous firmware, including after an explicit stop. */
+    boot_storage();
+    assert(file_operation == trial_operations && !memcmp(files, rollback_files, sizeof(files)));
 
     config_write_allowed = 1U;
     cut_write = 256;
@@ -325,9 +342,14 @@ static void test_legacy_ufs_migration(void)
     reset_controller(); boot_storage();
     assert(!MQTT_V4_Store()->failed && files[0].bytes[count_offset] == 24U && files[1].bytes[count_offset] == 24U);
     request("old-up", "ascend"); assert(!strcmp(response, motion_reply) && !g_tx_count);
+#if WING_FEATURE_POWER_CONTROL
     WingPower_Set(0U);
     power_request("old-power", "on");
-    assert(!strcmp(response, power_reply) && !WingPower_IsOn() && !g_tx_count);
+    assert(!strcmp(response, second_reply) && !WingPower_IsOn() && !g_tx_count);
+#else
+    request("old-down", "descend");
+    assert(!strcmp(response, second_reply) && !g_tx_count);
+#endif
     request("old-up", "descend"); assert(code() == 4006 && !g_tx_count);
     request("old-pending", "ascend"); assert(code() == 4003 && !g_tx_count);
 }
@@ -542,18 +564,34 @@ static void test_capacity_preserves_protected_requests(void)
 static void test_bootstrap_sync_and_report_qos(void)
 {
     reset_all(); MQTT_V4_ReportTask(); assert(publish_count==1 && published[0].retain==1U && published[0].qos==1U);
-    assert(strstr(published[0].payload,"\"name\":\"wing\"") && strstr(published[0].payload,"\"name\":\"device_power\""));
+    assert(strstr(published[0].payload,"\"name\":\"wing\""));
+    assert((strstr(published[0].payload,"\"name\":\"device_power\"") != NULL) == WING_FEATURE_POWER_CONTROL);
     confirm_publish(); assert(publish_count==2 && strstr(published[1].topic,"heartbeat") && !published[1].qos);
     confirm_publish(); assert(publish_count==3 && strstr(published[2].payload,"wing_status") && !published[2].retain && published[2].qos==1);
     confirm_publish(); assert(MQTT_V4_AnnouncementReady());
+#if WING_FEATURE_POWER_CONTROL
     assert(publish_count==4 && strstr(published[3].payload,"power_status"));
     confirm_publish();
+#else
+    assert(publish_count==3 && !publish_busy);
+#endif
     MQTT_V4_HandleRequest("{\"version\":\"4.0\",\"timestamp\":1,\"data\":{\"requestId\":\"sync-1\",\"command\":\"sync_state\",\"params\":null}}");
-    assert(code()==200 && strstr(response,"expectedStates") && strstr(response,"power_status") && !g_tx_count);
+    assert(code()==200 && !g_tx_count);
+#if WING_FEATURE_POWER_CONTROL
+    assert(strstr(response,"\"expectedStates\":[{\"reportName\":\"wing_status\"},{\"reportName\":\"power_status\"}]"));
+#else
+    assert(strstr(response,"\"expectedStates\":[{\"reportName\":\"wing_status\"}]"));
+#endif
     MQTT_V4_ReportTask(); assert(strstr(published[publish_count-1].payload,"\"requestId\":\"sync-1\""));
     confirm_publish();
+#if WING_FEATURE_POWER_CONTROL
     assert(strstr(published[publish_count-1].payload,"power_status") && strstr(published[publish_count-1].payload,"sync-1"));
     confirm_publish();
+#else
+    assert(publish_count == 4U && !publish_busy && strstr(published[3].payload,"wing_status"));
+    power_request("reject-off", "off"); assert(code() == 4002 && !g_tx_count);
+    power_request("reject-on", "on"); assert(code() == 4002 && !g_tx_count);
+#endif
     request("position-up","ascend"); finish_start();
     for(unsigned i=0;i<12U;i++) { MQTT_V4_ReportTask(); if(publish_busy) confirm_publish(); }
     g_tick=1000U; MQTT_V4_ReportTask();
@@ -568,7 +606,9 @@ static void test_async_stop_and_expiry(void)
     request("waiting-for-ufs","ascend"); assert(!g_tx_count && !response_count);
     assert(MQTT_V4_ControlPending());
     g_tick = 5000U;
+#if WING_FEATURE_AUTO_RESET
     WingController_AutoResetTask(MQTT_V4_ControlPending());
+#endif
     assert(!g_tx_count);
     MQTT_V4_HandleRequest("{\"version\":\"4.0\",\"timestamp\":1,\"data\":{\"requestId\":\"query-during-ufs-busy\",\"command\":\"sync_state\",\"params\":null}}");
     assert(code()==200 && !g_tx_count);
@@ -640,6 +680,7 @@ static void test_legacy_flash_compatibility(void)
     request("legacy-1","ascend"); assert(code()==4003 && !g_tx_count);
 }
 
+#if WING_FEATURE_ANTI_PINCH
 static void test_pinch_cancels_queued_motion(void)
 {
     reset_all();
@@ -694,6 +735,9 @@ static void test_ultrasonic_cancels_queued_and_rejects_held_commands(void)
     assert(!g_tx_count && code() == 4003 && strstr(response, "超声波检测到障碍物"));
 }
 
+#endif
+
+#if WING_FEATURE_POWER_CONTROL
 static void power_check_to_limits(uint16_t pos)
 {
     status(pos, 0U, 1U);
@@ -779,8 +823,11 @@ static void test_power_report(void)
     confirm_publish();
 }
 
+#endif
+
 int main(int argc, char** argv)
 {
+#if WING_FEATURE_POWER_CONTROL
     if (argc == 2 && !strcmp(argv[1], "--describe-power"))
     {
         reset_all(); MQTT_V4_ReportTask();
@@ -791,6 +838,7 @@ int main(int argc, char** argv)
         printf("{\"response\":%s,\"report\":%s}\n", response, published[publish_count-1].payload);
         return 0;
     }
+#endif
     if (argc == 2 && !strcmp(argv[1], "--describe"))
     {
         /* Export packets from the production bootstrap, without exercising CAN. */
@@ -815,10 +863,14 @@ int main(int argc, char** argv)
     test_endpoint_turnaround(); test_capacity_preserves_protected_requests(); test_bootstrap_sync_and_report_qos();
     test_async_stop_and_expiry(); test_durable_response_and_missing_files(); test_identity_scopes();
     test_legacy_flash_compatibility(); test_legacy_ufs_migration();
+#if WING_FEATURE_ANTI_PINCH
     test_pinch_cancels_queued_motion();
     test_ultrasonic_cancels_queued_and_rejects_held_commands();
+#endif
+#if WING_FEATURE_POWER_CONTROL
     test_power_control();
     test_power_report();
+#endif
     puts("V4 adapter: expiry, canonical replay, reboot/torn flash, confirmed stop, bootstrap/sync/QoS passed");
     return 0;
 }

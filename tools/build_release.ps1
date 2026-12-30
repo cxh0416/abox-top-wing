@@ -1,8 +1,11 @@
 [CmdletBinding()]
 param(
+    [Parameter(Mandatory)] [Alias('-project')] [ValidateSet('zt', 'lj')] [string] $Project,
     [ValidateSet('Release')] [string] $Configuration = 'Release',
-    [string] $FirmwareVersion = 'top-flying-wing-1.1.36-zt-v2'
+    [Alias('Version', '-version')] [string] $FirmwareVersion
 )
 $ErrorActionPreference = 'Stop'
-& python (Join-Path $PSScriptRoot 'build_paired_release.py') --version $FirmwareVersion --formal
+$options = @('--project', $Project, '--formal')
+if ($PSBoundParameters.ContainsKey('FirmwareVersion')) { $options += @('--version', $FirmwareVersion) }
+& python (Join-Path $PSScriptRoot 'build_paired_release.py') @options
 if ($LASTEXITCODE -ne 0) { throw 'Paired release failed.' }

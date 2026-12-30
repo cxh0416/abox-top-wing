@@ -51,7 +51,6 @@
 #include "wing_power.h"
 #include "anti_pinch_board.h"
 #include "ultrasonic_board.h"
-#include "mqtt_v4.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -180,8 +179,12 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
     ABoxStm32Monotonic_Init();
+#if WING_FEATURE_ULTRASONIC
     UltrasonicBoard_Init();
+#endif
+#if WING_FEATURE_ANTI_PINCH
     AntiPinchBoard_Init();
+#endif
     ABox_ProductPlatform_Init();
 
     AppLog_Init();
@@ -221,9 +224,11 @@ int main(void)
     if (!communication_ok)
         APP_LOGE("APP", "communication initialization failed");
 
+#if WING_FEATURE_POWER_CONTROL
     /* Keep PWR12V_OUT2/3 enabled after local initialization, even offline.
      * PA1/PA2 drive active-high power switches; OUT1 remains alarm-controlled. */
     WingPower_Init();
+#endif
 
   /* USER CODE END 2 */
 
@@ -231,18 +236,7 @@ int main(void)
   /* USER CODE BEGIN WHILE */
     while (1)
     {
-        if (UltrasonicBoard_TakeTrigger() && !WingController_AutoResetActive())
-        {
-            MQTT_V4_CancelPendingMotion();
-            WingController_UltrasonicStop();
-        }
-        UltrasonicMonitor_Task(HAL_GetTick());
-        uint8_t pinch_trigger = AntiPinchBoard_TakeTrigger();
-        if (pinch_trigger) MQTT_V4_CancelPendingMotion();
-        WingController_AntiPinch(AntiPinchBoard_IsPressed(), pinch_trigger);
-        WingController_Task(HAL_GetTick());
-        WingAppService_Poll(HAL_GetTick());
-        WingController_AutoResetTask(MQTT_V4_ControlPending() || MQTT_App_MaintenancePending());
+        WingAppService_RunOnce();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -298,8 +292,10 @@ void SystemClock_Config(void)
 /* USER CODE BEGIN 4 */
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* hcan)
 {
-    if (hcan == &hcan1) UltrasonicBoard_OnCanRx(hcan);
-    else WingController_OnCanRx(hcan);
+#if WING_FEATURE_ULTRASONIC
+    if (hcan == &hcan1) { UltrasonicBoard_OnCanRx(hcan); return; }
+#endif
+    WingController_OnCanRx(hcan);
 }
 
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef* huart, uint16_t Size)
@@ -341,7 +337,9 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   if (htim->Instance == TIM1)
   {
     HAL_IncTick();
+#if WING_FEATURE_ANTI_PINCH
     AntiPinchBoard_Tick(HAL_GetTick());
+#endif
   }
   /* USER CODE BEGIN Callback 1 */
 

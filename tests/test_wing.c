@@ -14,6 +14,19 @@ int main(void)
     assert(WingProtocol_EncodeAction(WING_ACTION_STOP, b) && b[0] == 'S' && b[1] == 'T');
     WingProtocol_EncodeStatusQuery(b); assert(b[0] == 'R' && b[1] == 'D');
     WingProtocol_EncodeLimitQuery(b); assert(b[0] == 'R' && b[1] == 'L');
+    const int zt = WING_PROJECT_ID(TOP_WING_PROJECT) == WING_PROJECT_ID_zt;
+    assert(WING_FEATURE_POWER_CONTROL == zt && WING_FEATURE_AUTO_RESET == zt);
+    assert(WING_FEATURE_ANTI_PINCH == zt && WING_FEATURE_ULTRASONIC == zt);
+    assert(WING_FEATURE_LOWER_TRAVEL_250 == zt && WING_DEFAULT_OUT3_HIGH == !zt);
+    assert(WING_ALLOW_PLAINTEXT_MQTT == !zt && !strcmp(WING_OTA_PROJECT_TAG, zt ? "zt" : "lj"));
+    assert(!strcmp(WING_CAN_SESSION_MODE, zt ? "idle_limit_monitor" : "remote_only_idle_silent"));
+
+    WingLowerTravel lower = WingState_LowerTravel(250U, 1U);
+#if WING_PROJECT_ID(TOP_WING_PROJECT) == WING_PROJECT_ID_zt
+    assert(lower.minimum_mm == 0U && lower.endpoint_max_mm == 3U);
+    assert(WingState_LowerTravel(100U, 10U).endpoint_max_mm == 12U);
+    WingProtocol_EncodeReset(b);
+    assert(WingProtocol_Decode(1U, 8U, b, &m) && m.kind == WING_FRAME_RESET_ACK);
     WingProtocol_EncodeMoveTo(0x1234U, b);
     assert(b[0] == 'M' && b[1] == 'O' && b[2] == 0x12U && b[3] == 0x34U && b[7] == 0U);
     assert(WingProtocol_Decode(1U, 8U, b, &m) && m.kind == WING_FRAME_MOVE_ACK && m.position_mm == 0x1234U && m.accepted);
@@ -22,6 +35,12 @@ int main(void)
     b[7] = 2U;
     assert(!WingProtocol_Decode(1U, 8U, b, &m));
 
+#else
+    assert(lower.minimum_mm == 1U && lower.endpoint_max_mm == 4U);
+    assert(WingState_LowerTravel(100U, 10U).endpoint_max_mm == 13U);
+    assert(!WingProtocol_Decode(1U, 8U, (const uint8_t[8]){'R','S'}, &m));
+    assert(!WingProtocol_Decode(1U, 8U, (const uint8_t[8]){'M','O'}, &m));
+#endif
     memset(b, 0, sizeof(b)); b[0] = 'R'; b[1] = 'D'; b[2] = 1; b[3] = 2; b[5] = 1;
     assert(!WingProtocol_Decode(2, 8, b, &m));
     assert(!WingProtocol_Decode(1, 7, b, &m));

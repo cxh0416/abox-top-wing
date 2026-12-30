@@ -78,9 +78,8 @@ static uint8_t version_matches(const char *version, uint8_t gd32)
   while (*p>='0' && *p<='9') ++p;
   if (part<2U && *p++!='.') return 0U;
  }
- /* The untagged transition image already enforces the project on its next OTA. */
- return gd32 ? (!strcmp(p, "-zt-v1") || !strcmp(p, "-zt-gd")) :
-               (!strcmp(p, "-zt-v2") || !strcmp(p, "-zt-st"));
+ return gd32 ? (!strcmp(p, "-" WING_OTA_PROJECT_TAG "-v1") || !strcmp(p, "-" WING_OTA_PROJECT_TAG "-gd")) :
+               (!strcmp(p, "-" WING_OTA_PROJECT_TAG "-v2") || !strcmp(p, "-" WING_OTA_PROJECT_TAG "-st"));
 }
 static uint8_t descriptor_matches(const ABoxBootV2Descriptor *descriptor, uint8_t gd32)
 {

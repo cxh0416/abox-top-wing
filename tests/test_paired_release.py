@@ -1,9 +1,10 @@
 """Exercise pair validation and publication rollback with isolated files."""
-import importlib.util
+import argparse
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import struct
 import sys
 import tempfile
@@ -12,12 +13,13 @@ from unittest import mock
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("wing_pair_release", ROOT / "tools/build_paired_release.py")
-pair = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pair)
+sys.path.insert(0, str(ROOT / "tools"))
+import build_paired_release as pair
 
 
 class PairReleaseTest(unittest.TestCase):
+    project = "zt"
+
     def setUp(self):
         parent = (ROOT / "build").resolve()
         parent.mkdir(parents=True, exist_ok=True)
@@ -27,18 +29,18 @@ class PairReleaseTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.stage = self.directory / "stage"
         self.stage.mkdir()
+        self.other = "lj" if self.project == "zt" else "zt"
         self.sources = {"product_commit": "a" * 40, "platform_commit": "b" * 40,
                         "product_dirty": None, "platform_dirty": None, "candidate_only": True}
-        for board, (suffix, _, mcu, _, _) in pair.BOARDS.items():
-            version = "top-flying-wing-9.8.7-" + suffix
+        for board, (_, _, mcu, _, _) in pair.BOARDS.items():
+            version = f"top-flying-wing-9.8.7-{self.project}-{board}"
             app = bytearray(struct.pack("<II", 0x20010000, 0x08008009))
             app += b"\x00" * 8 + ("TOP_FLYING_WING_MCU=" + mcu).encode() + b"\x00"
             app += ("TOP_FLYING_WING_FW_VERSION=" + version).encode() + b"\x00"
-            if board == "v2":
-                app += b"idle_limit_monitor\0"
+            app += pair.CAN_MODES[self.project].encode() + b"\0"
             path = self.directory / (board + "-app.bin")
             path.write_bytes(app)
-            pair.create_variant(self.stage, board, path, version, self.sources, "test compiler")
+            pair.create_variant(self.stage, board, path, version, self.sources, "test compiler", self.project)
 
     def refresh(self, board):
         folder = self.stage / board
@@ -53,27 +55,100 @@ class PairReleaseTest(unittest.TestCase):
                       pair.sha((folder / "TopFlyingWing_Full.bin").read_bytes()), text)
         readme.write_text(text, encoding="utf-8", newline="\n")
 
-    def test_project_versions_and_legacy_transition(self):
-        self.assertTrue(pair.DEFAULT_VERSION.endswith("-zt-v2"))
-        self.assertTrue(pair.valid_version(pair.DEFAULT_VERSION, "v2"))
-        for name in ("app/Core/User/Inc/app_version.h", "tools/build_release.ps1"):
-            self.assertIn(pair.DEFAULT_VERSION, (ROOT / name).read_text(encoding="utf-8"))
-        self.assertIn(pair.DEFAULT_VERSION[:-2] + "v1",
-                      (ROOT / "tools/build_gd_candidate.ps1").read_text(encoding="utf-8"))
+    def test_tagged_versions_only(self):
+        self.assertTrue(pair.valid_version(pair.DEFAULT_VERSIONS[self.project], "v2", self.project))
         for board, alias in (("v1", "gd"), ("v2", "st")):
             prefix = "top-flying-wing-1.2.3-"
-            self.assertTrue(pair.valid_version(prefix + alias, board))
-            self.assertFalse(pair.valid_version(prefix + board, board))
             for suffix in (board, alias):
-                self.assertTrue(pair.valid_version(prefix + "zt-" + suffix, board))
-                self.assertFalse(pair.valid_version(prefix + "lj-" + suffix, board))
-                self.assertFalse(pair.valid_version("top-flying-wing-1.2.123456-zt-" + suffix, board))
-        self.assertFalse(pair.valid_version(pair.DEFAULT_VERSION, "v1"))
+                self.assertFalse(pair.valid_version(prefix + suffix, board, self.project))
+                version = f"{prefix}{self.project}-{suffix}"
+                self.assertTrue(pair.valid_version(version, board, self.project))
+                self.assertFalse(pair.valid_version(version, board, self.other))
+                self.assertFalse(pair.valid_version(version, "v1" if board == "v2" else "v2", self.project))
+                self.assertFalse(pair.valid_version(f"top-flying-wing-1.2.123456-{self.project}-{suffix}",
+                                                    board, self.project))
+
+    def test_cmake_projects_buses_and_sources(self):
+        # GD32's platform attachment requires a cross toolchain even at configure time.
+        # Host-only installations can still check the STM32 configuration.
+        output = self.directory / "cmake"
+        toolchain = (["-DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake"]
+                     if shutil.which("arm-none-eabi-gcc") else [])
+
+        def configure(project, board="v2", version="", bus="2", bitrate="500000", error=None):
+            result = subprocess.run(["cmake", "-S", ROOT / "app", "-B", output, "-G", "Ninja", *toolchain,
+                                     "-DTOP_WING_PROJECT=" + project, "-DABOX_BOARD_VERSION=" + board,
+                                     "-DTOP_FLYING_WING_APP_FW_VERSION=" + version,
+                                     "-DTOP_WING_CAN_BUS=" + bus, "-DWL300D_CAN_BITRATE=" + bitrate],
+                                    text=True, capture_output=True)
+            if error:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                return
+            self.assertEqual(result.returncode, 0, result.stderr)
+            entries = json.loads((output / "compile_commands.json").read_text(encoding="utf-8"))
+            sources = {Path(item["file"]).name: item["command"] for item in entries}
+            self.assertIn("TOP_WING_PROJECT=" + project, sources["wing_controller.c"])
+            self.assertIn("TOP_WING_CAN_BUS=" + bus, sources["wing_controller.c"])
+            self.assertIn("main_gd32.c" if board == "v1" else "main.c", sources)
+            optional = {name for name in sources if name.startswith(("anti_pinch_", "ultrasonic_", "wing_power."))}
+            expected = {"wing_power.c", "anti_pinch_alarm.c", "anti_pinch_board.c",
+                        "ultrasonic_alarm.c", "ultrasonic_board.c", "ultrasonic_monitor.c"}
+            self.assertEqual(optional, expected if project == "zt" else set())
+
+        configure(self.project)
+        configure("other", error="TOP_WING_PROJECT must be")
+        configure(self.project, bus="3", error="TOP_WING_CAN_BUS must be")
+        configure(self.project, bitrate="125000", error="WL300D_CAN_BITRATE must be")
+        configure(self.project, bus="1", error="CAN1 is reserved" if self.project == "zt" else None)
+        configure(self.project, bitrate="250000", error="Leju requires" if self.project == "lj" else None)
+        for board, alias in (("v1", "gd"), ("v2", "st")):
+            prefix = "top-flying-wing-1.2.3-"
+            for suffix in (board, alias):
+                if board == "v2" or toolchain:
+                    configure(self.project, board, f"{prefix}{self.project}-{suffix}")
+                configure(self.project, board, f"{prefix}{self.other}-{suffix}", error="Expected -")
+                configure(self.project, board, prefix + suffix, error="Expected -")
+            wrong_board = "v2" if board == "v1" else "v1"
+            configure(self.project, board, f"{prefix}{self.project}-{wrong_board}", error="Expected -")
+            configure(self.project, board, f"top-flying-wing-1.2.123456-{self.project}-{board}", error="Expected -")
+
+    def test_wrong_cli_version_cannot_start_build(self):
+        dest = self.directory / "bad"
+        for version in (pair.DEFAULT_VERSIONS[self.other], "top-flying-wing-1.2.3-st"):
+            result = subprocess.run([sys.executable, "-B", ROOT / "tools/build_paired_release.py",
+                                     "--project", self.project, "--version", version, "--candidate", dest],
+                                    capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(dest.exists())
+
+    def test_mode_required_and_unambiguous(self):
+        right = pair.CAN_MODES[self.project].encode() + b"\0"
+        wrong = pair.CAN_MODES[self.other].encode() + b"\0"
+        for app in (b"", wrong, right + wrong):
+            with self.assertRaisesRegex(ValueError, "CAN session marker"):
+                pair.can_metadata(app, self.project)
+        for name in ("manifest.json", "release.manifest.json"):
+            path = self.stage / "v2" / name
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data.update(pair.can_metadata(wrong, self.other))
+            pair.save_json(path, data)
+        with self.assertRaisesRegex(ValueError, "CAN session metadata"):
+            pair.validate_pair(self.stage, True, self.project)
+
+    def test_verify_cli_checks_board_pair_project_and_candidate(self):
+        cmd = [sys.executable, "-B", ROOT / "tools/verify_release.py", "--project", self.project,
+               "--version", f"top-flying-wing-9.8.7-{self.project}-v2"]
+        for path in (self.stage, self.stage / "v2"):
+            subprocess.run([*cmd, "--candidate", path], check=True, capture_output=True)
+            self.assertNotEqual(subprocess.run([*cmd, path], capture_output=True).returncode, 0)
+        with self.assertRaisesRegex(ValueError, "version invalid"):
+            pair.validate_pair(self.stage, True, self.other)
 
     def test_candidate_pair_and_formal_gate(self):
-        pair.validate_pair(self.stage, True)
+        pair.validate_pair(self.stage, True, self.project)
         with self.assertRaises(ValueError):
-            pair.validate_pair(self.stage, False)
+            pair.validate_pair(self.stage, False, self.project)
 
     def test_boot_swap_is_rejected_after_manifest_refresh(self):
         folder = self.stage / "v1"
@@ -85,7 +160,7 @@ class PairReleaseTest(unittest.TestCase):
         full_path.write_bytes(full)
         self.refresh("v1")
         with self.assertRaisesRegex(ValueError, "Boot mismatch"):
-            pair.validate_pair(self.stage, True)
+            pair.validate_pair(self.stage, True, self.project)
 
     def test_wrong_state_is_rejected_after_hashes_are_refreshed(self):
         folder = self.stage / "v1"
@@ -100,16 +175,16 @@ class PairReleaseTest(unittest.TestCase):
         full_path.write_bytes(full)
         self.refresh("v1")
         with self.assertRaisesRegex(ValueError, "State/App mismatch"):
-            pair.validate_pair(self.stage, True)
+            pair.validate_pair(self.stage, True, self.project)
 
     def test_full_must_exclude_device_config(self):
         path = self.stage / "v2/TopFlyingWing_Full.bin"
         path.write_bytes(path.read_bytes() + b"\xff" * 2048)
         self.refresh("v2")
         with self.assertRaisesRegex(ValueError, "Full image"):
-            pair.validate_pair(self.stage, True)
+            pair.validate_pair(self.stage, True, self.project)
 
-    def test_failed_replacement_restores_previous_dist(self):
+    def formal_fixture(self):
         sources = {"product_commit": "a" * 40, "platform_commit": "b" * 40,
                    "product_dirty": False, "platform_dirty": False, "candidate_only": False}
         for board in pair.BOARDS:
@@ -121,8 +196,25 @@ class PairReleaseTest(unittest.TestCase):
                 if name == "release.manifest.json":
                     data["immutable"] = True
                 pair.save_json(path, data)
-        destination = self.directory / "dist"
-        destination.mkdir()
+        return sources
+
+    def test_replaces_only_one_project(self):
+        sources = self.formal_fixture()
+        dist = self.directory / "dist"
+        with mock.patch.object(pair, "ROOT", self.directory), \
+             mock.patch.object(pair, "formal_sources", return_value=sources):
+            pair.publish_pair(self.stage, sources, self.project)
+            sibling = dist / self.other
+            sibling.mkdir()
+            (sibling / "old.txt").write_text("keep", encoding="utf-8")
+            pair.publish_pair(self.stage, sources, self.project)
+            pair.validate_pair(dist / self.project, False, self.project)
+            self.assertEqual((sibling / "old.txt").read_text(encoding="utf-8"), "keep")
+
+    def test_failed_replacement_restores_previous_dist(self):
+        sources = self.formal_fixture()
+        destination = self.directory / "dist" / self.project
+        destination.mkdir(parents=True)
         (destination / "old.txt").write_text("previous release", encoding="utf-8")
         original_replace = os.replace
 
@@ -135,10 +227,14 @@ class PairReleaseTest(unittest.TestCase):
              mock.patch.object(pair, "formal_sources", return_value=sources), \
              mock.patch.object(pair.os, "replace", side_effect=fail_publish):
             with self.assertRaisesRegex(OSError, "injected"):
-                pair.publish_pair(self.stage, sources)
+                pair.publish_pair(self.stage, sources, self.project)
         self.assertEqual((destination / "old.txt").read_text(encoding="utf-8"), "previous release")
         self.assertFalse((self.directory / ".dist-publish.lock").exists())
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--project", choices=("zt", "lj"), default="zt")
+    args, remaining = parser.parse_known_args()
+    PairReleaseTest.project = args.project
+    unittest.main(argv=[sys.argv[0], *remaining])

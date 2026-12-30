@@ -78,7 +78,8 @@ int main(void)
     assert(MqttRuntime_ApplyEndpoint(saved.mqtt_host,saved.mqtt_port,"user","secret",1U));reach(ABOX_MQTT_RUNTIME_READY);
     assert(!strcmp(endpoint,"old.example") && applied_tls);
     ABoxEc800At_OnModemReset(&at);unsigned expected=resets;reach(ABOX_MQTT_RUNTIME_READY);
-    for(unsigned i=0;i<5U;++i)step();assert(resets==expected); /* RDY is not recursively re-fed. */
+    for(unsigned i=0;i<5U;++i) step();
+    assert(resets==expected); /* RDY is not recursively re-fed. */
     supported=0U;
     ABoxEc800At_OnModemReset(&at);reach(ABOX_MQTT_RUNTIME_FAILED);
     assert(MqttRuntime_TestState()->safety_locked);
